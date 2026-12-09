@@ -9,7 +9,6 @@ from zoneinfo import ZoneInfo
 PROJECT_ROOT = Path(__file__).resolve().parent
 
 DATA_DIR = PROJECT_ROOT / "data"
-
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -29,8 +28,6 @@ MARKETS = {
     "KOSDAQ": "코스닥",
 }
 
-
-# 일반주식만 수집
 STOCK_TYPE = "COMMON"
 
 
@@ -81,7 +78,7 @@ REQUEST_TIMEOUT = 15
 
 REQUEST_RETRIES = 2
 
-REQUEST_DELAY = 0.3
+REQUEST_DELAY = 0.5
 
 
 # ==========================================
@@ -99,7 +96,7 @@ PRICE_HISTORY_LIMIT = 60
 
 COLLECTION_HOUR = 16
 
-COLLECTION_MINUTE = 10
+COLLECTION_MINUTE = 30
 
 COLLECTION_WEEKDAYS = [0, 1, 2, 3, 4]
 
