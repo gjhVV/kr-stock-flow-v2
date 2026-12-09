@@ -18,14 +18,18 @@ def collect_stock_price(stock_info):
 
     history = get_price_history(code)
 
+    latest = history[-1]
+
     return {
         "code": code,
         "name": stock_info["name"],
         "market": stock_info["market"],
         "latest": {
-            "date": history[-1]["date"],
-            "close": history[-1]["close"],
+            "date": latest["date"],
+            "close": latest["close"],
         },
+        "close": latest["close"],
+        "date": latest["date"],
         "price_history": history,
     }
 
@@ -36,16 +40,28 @@ def collect_all_prices(delay=REQUEST_DELAY):
 
     previous = load_prices()
 
-    previous_stocks = previous.get("stocks", {})
+    previous_rows = previous.get("stocks", [])
+
+    if isinstance(previous_rows, dict):
+        previous_stocks = previous_rows
+    else:
+        previous_stocks = {
+            item["code"]: item
+            for item in previous_rows
+            if isinstance(item, dict)
+            and item.get("code")
+        }
 
     collected = {}
     failed = []
-
     fresh_codes = set()
 
     total = len(universe)
 
-    logger.info("주가 수집 시작: %s개", total)
+    logger.info(
+        "주가 수집 시작: %s개",
+        total,
+    )
 
     for index, stock in enumerate(universe, start=1):
 
@@ -56,6 +72,7 @@ def collect_all_prices(delay=REQUEST_DELAY):
             result = collect_stock_price(stock)
 
             collected[code] = result
+
             fresh_codes.add(code)
 
         except Exception as error:
@@ -68,7 +85,12 @@ def collect_all_prices(delay=REQUEST_DELAY):
 
             old = previous_stocks.get(code)
 
-            if isinstance(old, dict) and old.get("price_history"):
+            if (
+                isinstance(old, dict)
+                and isinstance(old.get("price_history"), list)
+                and len(old["price_history"]) >= 2
+            ):
+
                 collected[code] = old
 
             logger.warning(
@@ -98,22 +120,26 @@ def collect_all_prices(delay=REQUEST_DELAY):
         )
 
     result = {
-        "updated_at": now_korea().isoformat(timespec="seconds"),
+        "updated_at": now_korea().isoformat(
+            timespec="seconds"
+        ),
         "total_count": total,
         "success_count": len(fresh_codes),
+        "preserved_count": len(collected) - len(fresh_codes),
         "failed_count": len(failed),
         "failed": failed,
-        "stocks": dict(
-            sorted(collected.items())
+        "stocks": sorted(
+            collected.values(),
+            key=lambda item: item["code"],
         ),
     }
 
     save_prices(result)
 
     logger.info(
-        "주가 저장 완료: 신규 %s개, 보존 포함 %s개",
+        "주가 저장 완료: 신규 %s개 · 기존 보존 %s개",
         len(fresh_codes),
-        len(collected),
+        result["preserved_count"],
     )
 
     return result
@@ -121,6 +147,9 @@ def collect_all_prices(delay=REQUEST_DELAY):
 
 if __name__ == "__main__":
 
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
 
     collect_all_prices()
