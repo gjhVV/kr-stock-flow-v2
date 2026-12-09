@@ -16,7 +16,14 @@ from config import (
     PRICE_HISTORY_LIMIT,
 )
 
-from utils import normalize_code, parse_number
+from utils import (
+    normalize_code,
+    parse_number,
+    parse_date,
+    today_korea,
+)
+
+from datetime import timedelta
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +112,9 @@ def get_investor_data(code):
     if not code:
         raise ValueError("잘못된 종목 코드")
 
-    data = request_json(f"{code}/integration")
+    data = request_json(
+        f"{code}/integration"
+    )
 
     if not isinstance(data, dict):
         raise ValueError("투자자 응답 형식 오류")
@@ -125,17 +134,25 @@ def get_stock_integration(code):
     }
 
 
-def get_stock_prices(code, page_size=PRICE_HISTORY_LIMIT):
+def get_stock_prices(
+    code,
+    page_size=PRICE_HISTORY_LIMIT,
+):
 
     code = normalize_code(code)
 
     if not code:
         raise ValueError("잘못된 종목 코드")
 
+    page_size = min(
+        max(int(page_size), 1),
+        100,
+    )
+
     data = request_json(
         f"{code}/price",
         params={
-            "pageSize": min(max(int(page_size), 1), 100),
+            "pageSize": page_size,
             "page": 1,
         },
     )
@@ -146,13 +163,17 @@ def get_stock_prices(code, page_size=PRICE_HISTORY_LIMIT):
     return data
 
 
-def get_price_history(code, page_size=PRICE_HISTORY_LIMIT):
+def get_price_history(
+    code,
+    page_size=PRICE_HISTORY_LIMIT,
+):
 
-    rows = get_stock_prices(code, page_size)
+    code = normalize_code(code)
 
-    from datetime import date, timedelta
-
-    from utils import today_korea, parse_date
+    rows = get_stock_prices(
+        code,
+        page_size,
+    )
 
     today = today_korea()
     start_date = today - timedelta(days=45)
@@ -175,7 +196,10 @@ def get_price_history(code, page_size=PRICE_HISTORY_LIMIT):
         if traded_date is None or close is None:
             continue
 
-        if close <= 0 or not start_date <= traded_date <= today:
+        if close <= 0:
+            continue
+
+        if not start_date <= traded_date <= today:
             continue
 
         key = traded_date.isoformat()
@@ -192,7 +216,7 @@ def get_price_history(code, page_size=PRICE_HISTORY_LIMIT):
 
     if len(result) < 2:
         raise RuntimeError(
-            f"주가 데이터 부족: {normalize_code(code)}"
+            f"주가 데이터 부족: {code}"
         )
 
     return result
@@ -225,24 +249,36 @@ def get_latest_price(code):
 def test_connection(code="005930"):
 
     return {
-        "investor_count": len(get_investor_data(code)),
+        "investor_count": len(
+            get_investor_data(code)
+        ),
         "price": get_latest_price(code),
     }
 
 
 def close_session():
 
-    session = getattr(_thread_local, "session", None)
+    session = getattr(
+        _thread_local,
+        "session",
+        None,
+    )
 
     if session:
+
         session.close()
+
         del _thread_local.session
 
 
 if __name__ == "__main__":
 
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(
+        level=logging.INFO,
+    )
 
-    print(test_connection())
+    try:
+        print(test_connection())
 
-    close_session()
+    finally:
+        close_session()
