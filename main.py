@@ -4,83 +4,72 @@ import sys
 
 from investor_collector import collect_all_investors
 from price_collector import collect_all_prices
-from stock_universe import get_stock_universe
-
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-    ],
-)
+from stock_universe import get_stock_universe, update_stock_universe
+from storage import initialize_storage
 
 logger = logging.getLogger(__name__)
 
 
-def main():
-    logger.info("국내 주식 데이터 수집 시작")
+def main(refresh_universe=False):
 
-    # 1. 종목 목록 확인
+    logger.info("=" * 50)
+    logger.info("국내 주식 데이터 수집 시작")
+    logger.info("=" * 50)
+
+    initialize_storage()
+
+    if refresh_universe:
+        update_stock_universe()
+
     universe = get_stock_universe()
 
     if not universe:
         raise RuntimeError("수집 대상 종목이 없습니다.")
 
-    logger.info(
-        "수집 대상: %s개 종목",
-        len(universe),
-    )
-
-    # 2. 투자자 수급 데이터 수집
-    logger.info("투자자 수급 수집 시작")
+    logger.info("수집 대상: %s개", len(universe))
 
     investor_result = collect_all_investors()
 
     if not investor_result.get("rows"):
-        raise RuntimeError("투자자 데이터 수집 실패")
-
-    # 3. 주가 데이터 수집
-    logger.info("주가 수집 시작")
+        raise RuntimeError("수급 데이터 수집 실패")
 
     price_result = collect_all_prices()
 
     if not price_result.get("stocks"):
         raise RuntimeError("주가 데이터 수집 실패")
 
-    # 4. 결과 요약
-    logger.info("=" * 40)
-
+    logger.info("=" * 50)
+    logger.info("전체 수집 결과")
+    logger.info("종목: %s개", len(universe))
+    logger.info("수급: %s행", len(investor_result["rows"]))
     logger.info(
-        "투자자 데이터: %s행",
-        len(investor_result["rows"]),
-    )
-
-    logger.info(
-        "투자자 수집 실패: %s개",
+        "수급 실패: %s개",
         investor_result["failed_count"],
     )
-
     logger.info(
-        "주가 데이터: %s개",
-        len(price_result["stocks"]),
+        "주가 신규 성공: %s개",
+        price_result["success_count"],
     )
-
     logger.info(
-        "주가 수집 실패: %s개",
+        "주가 실패: %s개",
         price_result["failed_count"],
     )
-
-    logger.info("=" * 40)
-
-    logger.info("전체 수집 작업 완료")
+    logger.info("=" * 50)
+    logger.info("수집 작업 완료")
 
 
 if __name__ == "__main__":
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        handlers=[logging.StreamHandler(sys.stdout)],
+    )
+
     try:
-        main()
+        refresh = "--refresh-universe" in sys.argv
+        main(refresh_universe=refresh)
 
     except Exception:
         logger.exception("데이터 수집 작업 실패")
         sys.exit(1)
-
