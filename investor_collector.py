@@ -4,20 +4,14 @@ import time
 
 from datetime import datetime
 
+from config import INVESTORS, REQUEST_DELAY
 from naver_client import get_investor_data
-from utils import parse_number, parse_date, now_korea, normalize_code
 from stock_universe import get_stock_universe
 from storage import save_ranking
+from utils import now_korea, parse_number, normalize_code
 
-from config import INVESTORS
 
 logger = logging.getLogger(__name__)
-
-INVESTOR_NAMES = {
-    "외국인": {"외국인", "FOREIGN"},
-    "기관": {"기관", "기관계", "INSTITUTION"},
-    "개인": {"개인", "INDIVIDUAL"},
-}
 
 QUANTITY_KEYS = [
     "netBuyQuantity",
@@ -41,90 +35,86 @@ DATE_KEYS = [
 
 
 def find_value(data, keys):
-
     if not isinstance(data, dict):
         return None
 
     for key in keys:
-
         value = data.get(key)
-
         if value is not None:
             return value
 
     return None
 
 
-def match_investor(row):
-
-    raw = str(
-        row.get("investorCode")
-        or row.get("investorName")
-        or row.get("name")
-        or ""
-    ).strip().upper()
-
-    for investor, aliases in INVESTOR_NAMES.items():
-
-        if raw in aliases:
-            return investor
-
-    return None
-
-
 def collect_stock_investors(stock_info):
 
-    code = normalize_code(stock_info["code"])
+    code = normalize_code(stock_info.get("code"))
+
+    if not code:
+        raise ValueError("잘못된 종목 코드")
 
     trend_infos = get_investor_data(code)
 
     results = []
 
-    for row in trend_infos:
+    for investor in INVESTORS:
 
-        if not isinstance(row, dict):
+        matched = [
+            item for item in trend_infos
+            if isinstance(item, dict)
+            and str(
+                item.get("investorCode")
+                or item.get("investorName")
+                or item.get("name")
+                or ""
+            ).strip() == investor
+        ]
+
+        if not matched:
             continue
 
-        investor = match_investor(row)
+        row = matched[0]
 
-        if investor not in INVESTORS:
-            continue
-
-        quantity = parse_number(
+        net_quantity = parse_number(
             find_value(row, QUANTITY_KEYS)
         )
 
-        amount = parse_number(
+        net_amount = parse_number(
             find_value(row, AMOUNT_KEYS)
         )
 
-        traded_date = parse_date(
-            find_value(row, DATE_KEYS)
-        )
-
-        if quantity is None or amount is None or traded_date is None:
+        if net_quantity is None:
             continue
+
+        raw_date = find_value(row, DATE_KEYS)
+
+        trade_date = None
+
+        if raw_date:
+            try:
+                trade_date = str(raw_date)[:10]
+                datetime.fromisoformat(trade_date)
+            except ValueError:
+                trade_date = None
 
         results.append({
             "code": code,
             "name": stock_info["name"],
             "market": stock_info["market"],
             "investor": investor,
-            "net_quantity": quantity,
-            "net_amount": amount,
-            "date": traded_date.isoformat(),
+            "net_quantity": net_quantity,
+            "net_amount": net_amount,
+            "rank": parse_number(row.get("rank")),
+            "date": trade_date,
+            "dates": [],
         })
 
     return results
 
 
-def collect_all_investors(delay=None):
+def collect_all_investors(delay=REQUEST_DELAY):
 
     universe = get_stock_universe()
-
-    if delay is None:
-        from config import REQUEST_DELAY
-        delay = REQUEST_DELAY
 
     all_rows = []
     failed = []
@@ -133,7 +123,7 @@ def collect_all_investors(delay=None):
     total = len(universe)
 
     logger.info(
-        "투자자 수급 수집 시작: %s개",
+        "투자자 수급 수집 시작: %s개 종목",
         total,
     )
 
@@ -157,7 +147,7 @@ def collect_all_investors(delay=None):
             })
 
             logger.warning(
-                "[%s/%s] %s 수집 실패: %s",
+                "[%s/%s] 수집 실패 %s: %s",
                 index,
                 total,
                 stock["code"],
@@ -174,27 +164,31 @@ def collect_all_investors(delay=None):
                 len(failed),
             )
 
-        if index < total:
-            time.sleep(max(0, delay))
+        if index < total and delay > 0:
+            time.sleep(delay)
 
     if not all_rows:
         raise RuntimeError(
-            "수급 데이터가 없습니다. 기존 데이터는 유지합니다."
+            "투자자 수급 데이터가 없습니다."
         )
 
-    payload = save_ranking(all_rows)
-
     result = {
-        **payload,
+        "updated_at": now_korea().isoformat(
+            timespec="seconds"
+        ),
+        "total_count": total,
         "api_success_count": total - len(failed),
         "data_success_count": total - empty_count - len(failed),
         "empty_count": empty_count,
         "failed_count": len(failed),
         "failed": failed,
+        "rows": all_rows,
     }
 
+    save_ranking(all_rows)
+
     logger.info(
-        "수급 수집 완료: %s행",
+        "투자자 수급 저장 완료: %s행",
         len(all_rows),
     )
 
@@ -203,6 +197,9 @@ def collect_all_investors(delay=None):
 
 if __name__ == "__main__":
 
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
 
     collect_all_investors()
