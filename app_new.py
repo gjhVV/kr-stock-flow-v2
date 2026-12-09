@@ -20,10 +20,9 @@ from config import (
 from analyzer import (
     analyze_all,
     get_investor_ranking,
-    get_stock_detail if False else get_stock_investor_detail,
-    get_investor_trend,
-    get_price_analysis,
+    get_stock_investor_detail,
     get_buy_streak,
+    get_price_analysis,
 )
 
 
@@ -52,8 +51,7 @@ st.markdown("""
 
 .block-container {
     max-width: 1550px;
-    padding-top: 1.2rem;
-    padding-bottom: 3rem;
+    padding: 1.2rem 1.5rem 3rem;
 }
 
 header[data-testid="stHeader"] {
@@ -72,43 +70,17 @@ header[data-testid="stHeader"] {
     margin-bottom: 20px;
 }
 
-.metric-box {
-    background: white;
-    border: 1px solid #e6eaf0;
-    border-radius: 14px;
-    padding: 15px;
-}
-
-.metric-label {
-    color: #8993a5;
-    font-size: 12px;
-}
-
-.metric-number {
-    font-size: 25px;
-    font-weight: 800;
-    margin-top: 5px;
-}
-
 .section-heading {
     font-size: 19px;
     font-weight: 800;
-    margin-top: 25px;
+    margin-top: 22px;
     margin-bottom: 12px;
-}
-
-.positive {
-    color: #e5484d;
-}
-
-.negative {
-    color: #2475db;
 }
 
 div[data-testid="stMetric"] {
     background: white;
     border: 1px solid #e6eaf0;
-    border-radius: 12px;
+    border-radius: 13px;
     padding: 12px;
 }
 
@@ -116,7 +88,17 @@ div[data-testid="stDataFrame"] {
     border-radius: 12px;
 }
 
-@media(max-width:600px) {
+.positive {
+    color: #e5484d;
+    font-weight: 700;
+}
+
+.negative {
+    color: #2475db;
+    font-weight: 700;
+}
+
+@media(max-width: 600px) {
     .block-container {
         padding: 0.6rem 0.65rem 2rem;
     }
@@ -125,8 +107,8 @@ div[data-testid="stDataFrame"] {
         font-size: 22px;
     }
 
-    .metric-number {
-        font-size: 20px;
+    .section-heading {
+        font-size: 17px;
     }
 }
 </style>
@@ -134,11 +116,11 @@ div[data-testid="stDataFrame"] {
 
 
 # ==========================================
-# 데이터 로딩
+# JSON 로딩
 # ==========================================
 
 @st.cache_data(ttl=60, show_spinner=False)
-def load_json(path_string):
+def load_json(path_string, modified_time):
 
     path = Path(path_string)
 
@@ -153,28 +135,124 @@ def load_json(path_string):
         return None
 
 
+def read_json_file(path):
+
+    path = Path(path)
+
+    if not path.exists():
+        return None
+
+    try:
+        modified_time = path.stat().st_mtime_ns
+
+        return load_json(
+            str(path),
+            modified_time,
+        )
+
+    except OSError:
+        return None
+
+
+# ==========================================
+# 분석 캐싱
+# ==========================================
+
 @st.cache_data(ttl=60, show_spinner=False)
-def load_analysis(ranking_rows, price_data):
+def load_analysis(ranking_json, price_json):
+
+    rows = json.loads(ranking_json)
+    prices = json.loads(price_json)
 
     return analyze_all(
-        list(ranking_rows),
-        price_data,
+        rows,
+        prices,
     )
 
 
-ranking_data = load_json(str(RANKING_FILE))
-price_data = load_json(str(PRICE_HISTORY_FILE))
-universe_data = load_json(str(STOCK_LIST_FILE))
+# ==========================================
+# 공통 함수
+# ==========================================
+
+def format_number(value):
+
+    if value is None:
+        return "-"
+
+    try:
+        number = float(value)
+
+        if not math.isfinite(number):
+            return "-"
+
+        return f"{number:,.0f}"
+
+    except (ValueError, TypeError):
+        return "-"
+
+
+def filter_stocks(df, market, search):
+
+    if df.empty:
+        return df.copy()
+
+    view = df
+
+    if market != "전체":
+        view = view[
+            view["market"] == market
+        ]
+
+    if search:
+
+        keyword = search.strip().lower()
+
+        mask = (
+            view["name"].astype(str).str.lower().str.contains(
+                keyword,
+                na=False,
+            )
+            |
+            view["code"].astype(str).str.contains(
+                keyword,
+                na=False,
+            )
+        )
+
+        view = view[mask]
+
+    return view.copy()
+
+
+def style_amount(value):
+
+    if value > 0:
+        return "color: #e5484d"
+
+    if value < 0:
+        return "color: #2475db"
+
+    return ""
 
 
 # ==========================================
-# 데이터 상태
+# 데이터 로딩
 # ==========================================
 
-if not ranking_data or not isinstance(ranking_data, dict):
+ranking_data = read_json_file(RANKING_FILE)
+price_data = read_json_file(PRICE_HISTORY_FILE)
+universe_data = read_json_file(STOCK_LIST_FILE)
+
+
+# ==========================================
+# 데이터 확인
+# ==========================================
+
+if not isinstance(ranking_data, dict):
 
     st.error("투자자 데이터 파일을 찾을 수 없습니다.")
     st.stop()
+
 
 ranking_rows = ranking_data.get("stocks", [])
 
@@ -183,19 +261,40 @@ if not isinstance(ranking_rows, list) or not ranking_rows:
     st.warning("수집된 투자자 데이터가 없습니다.")
     st.stop()
 
+
 prices = (
     price_data.get("stocks", {})
     if isinstance(price_data, dict)
     else {}
 )
 
-analysis = load_analysis(
-    tuple(
-        json.dumps(row, ensure_ascii=False, sort_keys=True)
-        for row in ranking_rows
-    ),
-    prices,
+if not isinstance(prices, dict):
+    prices = {}
+
+
+# ==========================================
+# 분석 실행
+# ==========================================
+
+ranking_json = json.dumps(
+    ranking_rows,
+    ensure_ascii=False,
+    sort_keys=True,
 )
+
+price_json = json.dumps(
+    prices,
+    ensure_ascii=False,
+    sort_keys=True,
+)
+
+with st.spinner("시장 데이터를 분석하고 있습니다..."):
+
+    analysis = load_analysis(
+        ranking_json,
+        price_json,
+    )
+
 
 df = analysis["ranking"]
 latest = analysis["latest"]
@@ -203,6 +302,7 @@ summary = analysis["summary"]
 consensus = analysis["consensus"]
 market_summary = analysis["market_summary"]
 flow_score = analysis["flow_score"]
+
 
 if df.empty:
 
@@ -226,12 +326,10 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-updated_at = ranking_data.get(
-    "updated_at",
-    "시간 정보 없음",
+st.caption(
+    f"최근 데이터 갱신: "
+    f"{ranking_data.get('updated_at', '시간 정보 없음')}"
 )
-
-st.caption(f"최근 데이터 갱신: {updated_at}")
 
 if ranking_data.get("failure_count", 0):
 
@@ -242,7 +340,7 @@ if ranking_data.get("failure_count", 0):
 
 
 # ==========================================
-# 사이드바 필터
+# 필터
 # ==========================================
 
 with st.sidebar:
@@ -250,23 +348,21 @@ with st.sidebar:
     st.title("STOCK FLOW")
 
     market = st.selectbox(
-        "시장",
+        "시장 선택",
         ["전체", "KOSPI", "KOSDAQ"],
     )
 
     investor = st.selectbox(
-        "투자자",
+        "투자자 선택",
         INVESTORS,
     )
 
     search = st.text_input(
         "종목 검색",
-        placeholder="종목명 또는 코드",
+        placeholder="종목명 또는 종목코드",
     )
 
     st.divider()
-
-    st.caption("데이터는 수집된 거래일 기준입니다.")
 
     if st.button("데이터 새로고침", use_container_width=True):
 
@@ -275,7 +371,7 @@ with st.sidebar:
 
 
 # ==========================================
-# 요약 지표
+# 상단 요약
 # ==========================================
 
 total_stocks = (
@@ -297,16 +393,16 @@ all_buy = (
     else 0
 )
 
-col1, col2, col3, col4 = st.columns(4)
+c1, c2, c3, c4 = st.columns(4)
 
-col1.metric("전체 종목", f"{total_stocks:,}")
-col2.metric("분석 종목", f"{latest['code'].nunique():,}")
-col3.metric("2개 이상 순매수", f"{multi_buy:,}")
-col4.metric("3개 투자자 순매수", f"{all_buy:,}")
+c1.metric("전체 종목", f"{total_stocks:,}")
+c2.metric("분석 종목", f"{latest['code'].nunique():,}")
+c3.metric("2개 이상 순매수", f"{multi_buy:,}")
+c4.metric("3개 투자자 순매수", f"{all_buy:,}")
 
 
 # ==========================================
-# 탭 구성
+# 탭
 # ==========================================
 
 tabs = st.tabs([
@@ -331,18 +427,28 @@ with tabs[0]:
 
     if not market_summary.empty:
 
+        market_view = market_summary.copy()
+
+        if market != "전체":
+
+            market_view = market_view[
+                market_view["market"] == market
+            ]
+
+        display = market_view.rename(
+            columns={
+                "market": "시장",
+                "investor": "투자자",
+                "stock_count": "종목 수",
+                "net_amount": "순매수 금액",
+                "net_quantity": "순매수 수량",
+                "buy_count": "순매수 종목",
+                "sell_count": "순매도 종목",
+            }
+        )
+
         st.dataframe(
-            market_summary.rename(
-                columns={
-                    "market": "시장",
-                    "investor": "투자자",
-                    "stock_count": "종목 수",
-                    "net_amount": "순매수 금액",
-                    "net_quantity": "순매수 수량",
-                    "buy_count": "순매수 종목",
-                    "sell_count": "순매도 종목",
-                }
-            ),
+            display,
             use_container_width=True,
             hide_index=True,
         )
@@ -351,8 +457,8 @@ with tabs[0]:
 
         for investor_name in INVESTORS:
 
-            part = market_summary[
-                market_summary["investor"] == investor_name
+            part = market_view[
+                market_view["investor"] == investor_name
             ]
 
             fig.add_trace(
@@ -368,6 +474,7 @@ with tabs[0]:
             height=350,
             title="시장별 투자자 순매수 금액",
             margin=dict(l=10, r=10, t=45, b=10),
+            template="plotly_white",
         )
 
         st.plotly_chart(
@@ -392,7 +499,7 @@ with tabs[1]:
     )
 
     sort_option = st.selectbox(
-        "정렬",
+        "정렬 기준",
         ["순매수 금액순", "순매수 수량순", "종목명순"],
         key="ranking_sort",
     )
@@ -411,78 +518,78 @@ with tabs[1]:
         ascending=(sort_column == "name"),
     )
 
-    if search:
-
-        keyword = search.strip().lower()
-
-        view = view[
-            view["name"].str.lower().str.contains(
-                keyword,
-                na=False,
-            )
-            |
-            view["code"].str.contains(
-                keyword,
-                na=False,
-            )
-        ]
+    view = filter_stocks(
+        view,
+        market,
+        search,
+    )
 
     st.write(f"검색 결과: {len(view):,}개")
 
-    display = view[
-        [
-            "code",
-            "name",
-            "market",
-            "net_quantity",
-            "net_amount",
-            "date",
+    if not view.empty:
+
+        display = view[
+            [
+                "code",
+                "name",
+                "market",
+                "net_quantity",
+                "net_amount",
+                "date",
+            ]
+        ].copy()
+
+        display.columns = [
+            "종목코드",
+            "종목명",
+            "시장",
+            "순매수 수량",
+            "순매수 금액",
+            "거래일",
         ]
-    ].copy()
 
-    display.columns = [
-        "종목코드",
-        "종목명",
-        "시장",
-        "순매수 수량",
-        "순매수 금액",
-        "거래일",
-    ]
+        st.dataframe(
+            display,
+            use_container_width=True,
+            hide_index=True,
+            height=520,
+            column_config={
+                "순매수 수량": st.column_config.NumberColumn(
+                    format="localized",
+                ),
+                "순매수 금액": st.column_config.NumberColumn(
+                    format="localized",
+                ),
+            },
+        )
 
-    st.dataframe(
-        display,
-        use_container_width=True,
-        hide_index=True,
-        height=520,
-    )
+        with st.expander("모바일 종목 카드 보기", expanded=True):
 
-    with st.expander("모바일 종목 카드 보기", expanded=True):
+            for row in view.head(30).itertuples():
 
-        for _, row in view.head(30).iterrows():
+                with st.container(border=True):
 
-            with st.container(border=True):
+                    c1, c2 = st.columns([2, 1])
 
-                c1, c2 = st.columns([2, 1])
+                    c1.markdown(f"**{row.name}**")
 
-                c1.markdown(
-                    f"**{row['name']}**"
-                )
+                    c1.caption(
+                        f"{row.code} · {row.market}"
+                    )
 
-                c1.caption(
-                    f"{row['code']} · {row['market']}"
-                )
+                    c2.metric(
+                        "순매수 금액",
+                        format_number(row.net_amount),
+                    )
 
-                amount = row["net_amount"]
+                    st.caption(
+                        f"순매수 수량: {format_number(row.net_quantity)}"
+                        f" · 거래일: {row.date.date()}"
+                    )
 
-                c2.metric(
-                    "순매수 금액",
-                    f"{amount:,.0f}",
-                )
+    else:
 
-                st.caption(
-                    f"수량 {row['net_quantity']:,.0f}"
-                    f" · 거래일 {row['date'].date()}"
-                )
+        st.info("검색 조건에 맞는 종목이 없습니다.")
 
 
 # ==========================================
@@ -496,35 +603,35 @@ with tabs[2]:
         unsafe_allow_html=True,
     )
 
-    if not consensus.empty:
+    view = filter_stocks(
+        consensus,
+        market,
+        search,
+    )
 
-        view = consensus.copy()
+    if not view.empty:
 
-        if market != "전체":
-
-            view = view[
-                view["market"] == market
-            ]
+        display = view.rename(
+            columns={
+                "code": "종목코드",
+                "name": "종목명",
+                "market": "시장",
+                "date": "거래일",
+                "buy_count": "순매수 투자자",
+                "investor_count": "분석 투자자",
+                "total_net_amount": "합산 순매수 금액",
+            }
+        )
 
         st.dataframe(
-            view.rename(
-                columns={
-                    "code": "종목코드",
-                    "name": "종목명",
-                    "market": "시장",
-                    "date": "거래일",
-                    "buy_count": "순매수 투자자",
-                    "investor_count": "분석 투자자",
-                    "total_net_amount": "합산 순매수 금액",
-                }
-            ),
+            display,
             use_container_width=True,
             hide_index=True,
         )
 
     else:
 
-        st.info("동일 거래일 기준 동시 순매수 데이터가 없습니다.")
+        st.info("검색 조건에 맞는 동시 순매수 데이터가 없습니다.")
 
 
 # ==========================================
@@ -538,159 +645,142 @@ with tabs[3]:
         unsafe_allow_html=True,
     )
 
-    if not summary.empty:
+    selected_market = filter_stocks(
+        summary,
+        market,
+        search,
+    )
 
-        selected_market = summary.copy()
+    if not selected_market.empty:
 
-        if market != "전체":
+        selected = st.selectbox(
+            "분석할 종목",
+            selected_market["code"].tolist(),
+            format_func=lambda code: (
+                f"{selected_market.loc[selected_market['code'] == code, 'name'].iloc[0]}"
+                f" ({code})"
+            ),
+        )
 
-            selected_market = selected_market[
-                selected_market["market"] == market
-            ]
+        stock_name = selected_market.loc[
+            selected_market["code"] == selected,
+            "name",
+        ].iloc[0]
 
-        if search:
+        st.subheader(stock_name)
 
-            keyword = search.strip().lower()
+        detail = get_stock_investor_detail(
+            df,
+            selected,
+        )
 
-            selected_market = selected_market[
-                selected_market["name"].str.lower().str.contains(
-                    keyword,
-                    na=False,
-                )
-                |
-                selected_market["code"].str.contains(
-                    keyword,
-                    na=False,
-                )
-            ]
+        price_result = get_price_analysis(
+            prices,
+            selected,
+        )
 
-        if not selected_market.empty:
+        if price_result:
 
-            selected = st.selectbox(
-                "분석할 종목",
-                selected_market["code"].tolist(),
-                format_func=lambda code: (
-                    f"{selected_market.loc[selected_market['code'] == code, 'name'].iloc[0]}"
-                    f" ({code})"
-                ),
+            c1, c2, c3 = st.columns(3)
+
+            c1.metric(
+                "최근 종가",
+                f"{price_result['latest_price']:,.0f}원",
             )
 
-            detail = get_stock_investor_detail(
-                df,
-                selected,
+            c2.metric(
+                "기간 변동률",
+                f"{price_result['change_rate']:+.2f}%",
             )
 
-            price_result = get_price_analysis(
-                prices,
-                selected,
+            c3.metric(
+                "기간 변동액",
+                f"{price_result['change']:+,.0f}원",
             )
 
-            st.subheader(
-                selected_market.loc[
-                    selected_market["code"] == selected,
-                    "name",
-                ].iloc[0]
+            history = price_result["history"]
+
+            fig = go.Figure()
+
+            fig.add_trace(
+                go.Scatter(
+                    x=history["date"],
+                    y=history["close"],
+                    mode="lines",
+                    name="종가",
+                    line=dict(
+                        color="#2475db",
+                        width=2,
+                    ),
+                    fill="tozeroy",
+                    fillcolor="rgba(36,117,219,0.08)",
+                )
             )
 
-            if price_result:
+            fig.update_layout(
+                height=350,
+                title="주가 추이",
+                margin=dict(l=10, r=10, t=45, b=10),
+                template="plotly_white",
+            )
 
-                c1, c2, c3 = st.columns(3)
-
-                c1.metric(
-                    "최근 종가",
-                    f"{price_result['latest_price']:,.0f}원",
-                )
-
-                c2.metric(
-                    "기간 변동률",
-                    f"{price_result['change_rate']:+.2f}%",
-                )
-
-                c3.metric(
-                    "기간 변동액",
-                    f"{price_result['change']:+,.0f}원",
-                )
-
-                history = price_result["history"]
-
-                fig = go.Figure()
-
-                fig.add_trace(
-                    go.Scatter(
-                        x=history["date"],
-                        y=history["close"],
-                        mode="lines",
-                        name="종가",
-                        line=dict(
-                            color="#2475db",
-                            width=2,
-                        ),
-                    )
-                )
-
-                fig.update_layout(
-                    height=350,
-                    title="주가 추이",
-                    margin=dict(l=10, r=10, t=45, b=10),
-                )
-
-                st.plotly_chart(
-                    fig,
-                    use_container_width=True,
-                )
-
-            else:
-
-                st.info("주가 이력이 부족합니다.")
-
-            st.markdown("#### 투자자별 수급")
-
-            if not detail.empty:
-
-                detail_display = detail[
-                    [
-                        "investor",
-                        "net_quantity",
-                        "net_amount",
-                        "date",
-                    ]
-                ].copy()
-
-                detail_display.columns = [
-                    "투자자",
-                    "순매수 수량",
-                    "순매수 금액",
-                    "거래일",
-                ]
-
-                st.dataframe(
-                    detail_display,
-                    use_container_width=True,
-                    hide_index=True,
-                )
-
-                streak_data = []
-
-                for name in INVESTORS:
-
-                    streak_data.append({
-                        "투자자": name,
-                        "연속 순매수": get_buy_streak(
-                            df,
-                            selected,
-                            name,
-                        ),
-                    })
-
-                st.dataframe(
-                    pd.DataFrame(streak_data),
-                    use_container_width=True,
-                    hide_index=True,
-                )
+            st.plotly_chart(
+                fig,
+                use_container_width=True,
+            )
 
         else:
 
-            st.info("선택 조건에 맞는 종목이 없습니다.")
+            st.info("주가 이력이 부족합니다.")
+
+        st.markdown("#### 투자자별 수급")
+
+        if not detail.empty:
+
+            detail_display = detail[
+                [
+                    "investor",
+                    "net_quantity",
+                    "net_amount",
+                    "date",
+                ]
+            ].copy()
+
+            detail_display.columns = [
+                "투자자",
+                "순매수 수량",
+                "순매수 금액",
+                "거래일",
+            ]
+
+            st.dataframe(
+                detail_display,
+                use_container_width=True,
+                hide_index=True,
+            )
+
+        streak_data = []
+
+        for name in INVESTORS:
+
+            streak_data.append({
+                "투자자": name,
+                "연속 순매수 기록 수": get_buy_streak(
+                    df,
+                    selected,
+                    name,
+                ),
+            })
+
+        st.dataframe(
+            pd.DataFrame(streak_data),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    else:
+
+        st.info("선택 조건에 맞는 종목이 없습니다.")
 
 
 # ==========================================
@@ -709,43 +799,27 @@ with tabs[4]:
         "수익률 예측이나 매매 추천 점수가 아닙니다."
     )
 
-    if not flow_score.empty:
+    score_view = filter_stocks(
+        flow_score,
+        market,
+        search,
+    )
 
-        score_view = flow_score.copy()
+    if not score_view.empty:
 
-        if market != "전체":
-
-            score_view = score_view[
-                score_view["market"] == market
-            ]
-
-        if search:
-
-            keyword = search.strip().lower()
-
-            score_view = score_view[
-                score_view["name"].str.lower().str.contains(
-                    keyword,
-                    na=False,
-                )
-                |
-                score_view["code"].str.contains(
-                    keyword,
-                    na=False,
-                )
-            ]
+        display = score_view.rename(
+            columns={
+                "code": "종목코드",
+                "name": "종목명",
+                "market": "시장",
+                "flow_score": "수급 점수",
+                "investor_count": "분석 투자자 수",
+                "net_amount": "합산 순매수 금액",
+            }
+        )
 
         st.dataframe(
-            score_view.rename(
-                columns={
-                    "code": "종목코드",
-                    "name": "종목명",
-                    "market": "시장",
-                    "flow_score": "수급 점수",
-                    "investor_count": "분석 투자자 수",
-                    "net_amount": "합산 순매수 금액",
-                }
-            ),
+            display,
             use_container_width=True,
             hide_index=True,
         )
@@ -766,6 +840,5 @@ st.caption(
 )
 
 st.caption(
-    "본 서비스는 데이터 분석용이며 투자 권유가 아닙니다."
+    "본 서비스는 투자 데이터 분석용이며 투자 권유가 아닙니다."
 )
-
