@@ -1,122 +1,86 @@
 
-import re
-import time
+import requests
 
-from pykrx import stock
-
-from utils import today_korea
-
-
-MARKETS = ("KOSPI", "KOSDAQ")
-
-EXCLUDED_NAME_PATTERNS = (
-    r"스팩",
-    r"기업인수목적",
-    r"리츠",
-    r"선박투자",
-    r"인프라",
+from config import (
+    NAVER_API_BASE,
+    REQUEST_TIMEOUT,
+    MAX_RETRIES,
 )
 
-PREFERRED_SUFFIX = re.compile(
-    r"(우|우B|우C|1우|2우|3우|우\(전환\))$"
-)
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Referer": "https://m.stock.naver.com/",
+}
 
 
-def is_common_stock(name):
-    """일반 보통주 여부를 이름 기준으로 1차 판별"""
+def get_stock_list():
+    """
+    KOSPI + KOSDAQ 일반주식 목록 수집.
 
-    name = str(name).strip()
+    거래소 종목 목록 API의 응답 구조가 변경되면
+    검증 후 수정할 수 있도록 예외를 명확히 처리한다.
+    """
 
-    if not name:
-        return False
+    url = f"{NAVER_API_BASE}/stock/exchange"
 
-    if any(
-        re.search(pattern, name, re.IGNORECASE)
-        for pattern in EXCLUDED_NAME_PATTERNS
-    ):
-        return False
+    stocks = []
 
-    if PREFERRED_SUFFIX.search(name):
-        return False
+    for market in ("KOSPI", "KOSDAQ"):
+        params = {
+            "exchange": market,
+        }
 
-    return True
+        response = requests.get(
+            url,
+            params=params,
+            headers=HEADERS,
+            timeout=REQUEST_TIMEOUT,
+        )
 
+        response.raise_for_status()
 
-def get_market_tickers(market, trading_date):
-    """시장별 종목 목록 조회"""
+        data = response.json()
 
-    tickers = stock.get_market_ticker_list(
-        date=trading_date,
-        market=market,
-    )
-
-    result = []
-
-    for code in tickers:
-        name = stock.get_market_ticker_name(code)
-
-        if not is_common_stock(name):
-            continue
-
-        result.append({
-            "code": code,
-            "name": name,
-            "market": market,
-        })
-
-    return result
-
-
-def get_stock_universe():
-    """KOSPI와 KOSDAQ 일반주식 목록 통합"""
-
-    today = today_korea()
-
-    # 휴장일에는 직전 영업일 목록을 사용
-    for offset in range(10):
-        trading_date = (
-            today - __import__("datetime").timedelta(days=offset)
-        ).strftime("%Y%m%d")
-
-        try:
-            all_stocks = []
-
-            for market in MARKETS:
-                all_stocks.extend(
-                    get_market_tickers(market, trading_date)
-                )
-
-            if all_stocks:
-                unique = {
-                    item["code"]: item
-                    for item in all_stocks
-                }
-
-                result = sorted(
-                    unique.values(),
-                    key=lambda item: (
-                        item["market"],
-                        item["code"],
-                    ),
-                )
-
-                print(
-                    f"[종목 목록] 기준일 {trading_date} "
-                    f"/ 총 {len(result)}개",
-                    flush=True,
-                )
-
-                return result
-
-        except Exception as error:
-            print(
-                f"[종목 목록 오류] {trading_date}: {error}",
-                flush=True,
+        if not isinstance(data, list):
+            raise ValueError(
+                f"{market} 종목 목록 응답 형식 오류"
             )
 
-        time.sleep(1)
+        for item in data:
+            if not isinstance(item, dict):
+                continue
 
-    raise RuntimeError(
-        "KOSPI/KOSDAQ 종목 목록을 가져오지 못했습니다."
+            code = str(item.get("itemCode", "")).strip()
+            name = str(item.get("stockName", "")).strip()
+
+            if not code or not name:
+                continue
+
+            if len(code) != 6 or not code.isdigit():
+                continue
+
+            stocks.append({
+                "code": code,
+                "name": name,
+                "market": market,
+            })
+
+    unique = {
+        stock["code"]: stock
+        for stock in stocks
+    }
+
+    result = sorted(
+        unique.values(),
+        key=lambda x: x["code"]
     )
 
+    if not result:
+        raise RuntimeError(
+            "유효한 종목 목록을 수집하지 못했습니다."
+        )
+
+    return result
