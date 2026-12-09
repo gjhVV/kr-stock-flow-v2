@@ -1,38 +1,79 @@
 
-import threading
+import re
 import time
-
+import math
+import threading
 import requests
 
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
 from config import (
-    NAVER_BASE_URL,
-    NAVER_HEADERS,
+    NAVER_API_BASE,
     REQUEST_TIMEOUT,
-    REQUEST_RETRIES,
+    MAX_RETRIES,
+    PRICE_HISTORY_DAYS,
 )
 
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Referer": "https://m.stock.naver.com/",
+}
 
 _thread_local = threading.local()
 
 
 def get_session():
-    """스레드별 HTTP 세션 생성"""
-
     if not hasattr(_thread_local, "session"):
         session = requests.Session()
-        session.headers.update(NAVER_HEADERS)
+        session.headers.update(HEADERS)
         _thread_local.session = session
 
     return _thread_local.session
 
 
-def request_json(url, params=None):
-    """네이버 API JSON 요청 및 재시도"""
+def normalize_code(code):
+    code = str(code or "").strip().upper()
 
+    if not re.fullmatch(r"[0-9A-Z]{6}", code):
+        raise ValueError(f"잘못된 종목 코드: {code}")
+
+    if code == "000000":
+        raise ValueError(f"잘못된 종목 코드: {code}")
+
+    return code
+
+
+def parse_number(value):
+    if value is None:
+        return None
+
+    try:
+        number = float(
+            str(value).replace(",", "").strip()
+        )
+
+        return number if math.isfinite(number) else None
+
+    except (ValueError, TypeError):
+        return None
+
+
+def today_korea():
+    return datetime.now(
+        ZoneInfo("Asia/Seoul")
+    ).date()
+
+
+def request_json(url, params=None):
     session = get_session()
     last_error = None
 
-    for attempt in range(REQUEST_RETRIES + 1):
+    for attempt in range(MAX_RETRIES + 1):
         try:
             response = session.get(
                 url,
@@ -41,7 +82,6 @@ def request_json(url, params=None):
             )
 
             response.raise_for_status()
-
             data = response.json()
 
             if data is None:
@@ -52,67 +92,94 @@ def request_json(url, params=None):
         except (requests.RequestException, ValueError) as error:
             last_error = error
 
-            if attempt < REQUEST_RETRIES:
-                delay = min(2 ** attempt, 8)
-                time.sleep(delay)
+            if attempt < MAX_RETRIES:
+                time.sleep(min(2 ** attempt, 8))
 
     raise RuntimeError(
         f"네이버 API 요청 실패: {last_error}"
     )
 
 
-def normalize_code(code):
-    """국내 주식 종목 코드 검증"""
-
-    value = str(code or "").strip().upper()
-
-    if value.isdigit() and len(value) <= 6:
-        value = value.zfill(6)
-
-    if len(value) != 6 or not value.isalnum():
-        raise ValueError(f"잘못된 종목 코드: {code}")
-
-    if value == "000000":
-        raise ValueError(f"잘못된 종목 코드: {code}")
-
-    return value
-
-
-def get_stock_integration(code):
-    """종목별 투자자 수급 데이터 조회"""
-
+def get_investor_data(code):
     code = normalize_code(code)
 
-    url = f"{NAVER_BASE_URL}/{code}/integration"
+    url = (
+        f"{NAVER_API_BASE}/stock/"
+        f"{code}/integration"
+    )
 
     data = request_json(url)
 
     if not isinstance(data, dict):
-        raise ValueError(f"투자자 데이터 형식 오류: {code}")
+        raise ValueError(f"투자자 응답 오류: {code}")
 
     if not isinstance(data.get("dealTrendInfos"), list):
-        raise ValueError(f"투자자 데이터 누락: {code}")
+        raise ValueError(
+            f"dealTrendInfos 누락: {code}"
+        )
 
     return data
 
 
-def get_stock_prices(code, page_size=60):
-    """종목별 과거 주가 데이터 조회"""
-
+def get_monthly_price_data(code):
     code = normalize_code(code)
 
-    url = f"{NAVER_BASE_URL}/{code}/price"
+    url = (
+        f"{NAVER_API_BASE}/stock/"
+        f"{code}/price"
+    )
 
     data = request_json(
         url,
         params={
-            "pageSize": page_size,
+            "pageSize": 60,
             "page": 1,
         },
     )
 
     if not isinstance(data, list):
-        raise ValueError(f"주가 데이터 형식 오류: {code}")
+        raise ValueError(f"주가 응답 오류: {code}")
 
-    return data
+    start_date = today_korea() - timedelta(
+        days=PRICE_HISTORY_DAYS
+    )
 
+    history = {}
+
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+
+        try:
+            traded_date = date.fromisoformat(
+                str(item.get("localTradedAt", ""))[:10]
+            )
+        except ValueError:
+            continue
+
+        close = parse_number(
+            item.get("closePrice")
+        )
+
+        if close is None or close <= 0:
+            continue
+
+        if not start_date <= traded_date <= today_korea():
+            continue
+
+        history[traded_date.isoformat()] = {
+            "date": traded_date.isoformat(),
+            "close": close,
+        }
+
+    result = sorted(
+        history.values(),
+        key=lambda item: item["date"],
+    )
+
+    if len(result) < 2:
+        raise RuntimeError(
+            f"주가 데이터 부족: {code}"
+        )
+
+    return result
