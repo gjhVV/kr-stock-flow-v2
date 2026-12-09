@@ -1,162 +1,151 @@
 
-from collections import Counter
-from datetime import date
+import json
+
+from pathlib import Path
+
+from config import RANKING_FILE, PRICE_FILE
 
 
-VALID_MARKETS = {"KOSPI", "KOSDAQ"}
-
-VALID_INVESTORS = {
-    "외국인",
-    "기관",
-    "개인",
-}
+INVESTORS = {"외국인", "기관", "개인"}
+MARKETS = {"KOSPI", "KOSDAQ"}
 
 
-def validate_universe(stocks):
-    """전체 종목 목록 검사"""
-
-    errors = []
-
-    if not isinstance(stocks, list) or not stocks:
-        raise ValueError("종목 목록이 비어 있습니다.")
-
-    codes = []
-
-    for stock in stocks:
-        code = str(stock.get("code", ""))
-
-        if len(code) != 6 or not code.isalnum():
-            errors.append(f"잘못된 종목 코드: {code}")
-
-        if stock.get("market") not in VALID_MARKETS:
-            errors.append(f"잘못된 시장: {code}")
-
-        if not stock.get("name"):
-            errors.append(f"종목명 누락: {code}")
-
-        codes.append(code)
-
-    duplicates = [
-        code for code, count in Counter(codes).items()
-        if count > 1
-    ]
-
-    if duplicates:
-        errors.append(
-            f"중복 종목 코드: {duplicates[:10]}"
-        )
-
-    if errors:
-        raise ValueError("\n".join(errors))
-
-    return True
+def load_json(path):
+    with Path(path).open(
+        "r",
+        encoding="utf-8"
+    ) as file:
+        return json.load(file)
 
 
-def validate_prices(data):
-    """주가 데이터 검사"""
-
-    if not isinstance(data, dict):
-        raise ValueError("주가 데이터 형식 오류")
-
-    stocks = data.get("stocks")
-
-    if not isinstance(stocks, list) or not stocks:
-        raise ValueError("주가 목록이 비어 있습니다.")
-
-    codes = set()
-
-    for stock in stocks:
-        code = str(stock.get("code", ""))
-
-        if code in codes:
-            raise ValueError(f"중복 주가 데이터: {code}")
-
-        codes.add(code)
-
-        if stock.get("market") not in VALID_MARKETS:
-            raise ValueError(f"시장 오류: {code}")
-
-        close = stock.get("close")
-
-        if not isinstance(close, (int, float)) or close <= 0:
-            raise ValueError(f"종가 오류: {code}")
-
-        history = stock.get("price_history")
-
-        if not isinstance(history, list) or not history:
-            raise ValueError(f"차트 데이터 누락: {code}")
-
-        dates = []
-
-        for item in history:
-            traded_date = item.get("date")
-            price = item.get("close")
-
-            try:
-                date.fromisoformat(traded_date)
-            except (ValueError, TypeError):
-                raise ValueError(
-                    f"거래일 오류: {code}"
-                )
-
-            if not isinstance(price, (int, float)) or price <= 0:
-                raise ValueError(
-                    f"과거 종가 오류: {code}"
-                )
-
-            dates.append(traded_date)
-
-        if dates != sorted(set(dates)):
-            raise ValueError(
-                f"거래일 중복 또는 정렬 오류: {code}"
-            )
-
-        if history[-1]["close"] != close:
-            raise ValueError(
-                f"최근 종가 불일치: {code}"
-            )
-
-    return True
+def validate_code(code):
+    return (
+        isinstance(code, str)
+        and len(code) == 6
+        and code.isdigit()
+        and code != "000000"
+    )
 
 
-def validate_ranking(rows):
-    """투자자별 순매수 데이터 검사"""
+def validate_ranking():
+    if not RANKING_FILE.exists():
+        raise FileNotFoundError(RANKING_FILE)
 
-    if not isinstance(rows, list) or not rows:
-        raise ValueError("랭킹 데이터가 비어 있습니다.")
+    data = load_json(RANKING_FILE)
+
+    if not isinstance(data, list):
+        raise ValueError("ranking.json은 배열이어야 합니다.")
 
     seen = set()
 
-    for row in rows:
-        code = str(row.get("code", ""))
-        investor = row.get("investor")
+    for index, row in enumerate(data):
+        if not isinstance(row, dict):
+            raise ValueError(f"랭킹 {index}: 객체 형식 오류")
 
-        if len(code) != 6 or not code.isalnum():
-            raise ValueError(f"종목 코드 오류: {code}")
+        required = {
+            "code",
+            "name",
+            "market",
+            "investor",
+            "net_quantity",
+            "net_amount",
+        }
 
-        if row.get("market") not in VALID_MARKETS:
-            raise ValueError(f"시장 오류: {code}")
+        missing = required - row.keys()
 
-        if investor not in VALID_INVESTORS:
+        if missing:
             raise ValueError(
-                f"투자자 구분 오류: {investor}"
+                f"랭킹 {index}: 필드 누락 {missing}"
             )
 
-        quantity = row.get("net_quantity")
-
-        if not isinstance(quantity, (int, float)):
+        if not validate_code(row["code"]):
             raise ValueError(
-                f"순매수 수량 오류: {code}"
+                f"랭킹 {index}: 종목 코드 오류"
             )
 
-        key = (code, investor)
+        if not row["name"]:
+            raise ValueError(
+                f"랭킹 {index}: 종목명 누락"
+            )
+
+        if row["market"] not in MARKETS:
+            raise ValueError(
+                f"랭킹 {index}: 시장 구분 오류"
+            )
+
+        if row["investor"] not in INVESTORS:
+            raise ValueError(
+                f"랭킹 {index}: 투자자 구분 오류"
+            )
+
+        key = (
+            row["code"],
+            row["market"],
+            row["investor"],
+        )
 
         if key in seen:
             raise ValueError(
-                f"중복 투자자 데이터: {code} / {investor}"
+                f"중복 랭킹 데이터: {key}"
             )
 
         seen.add(key)
 
-    return True
+    return len(data)
 
+
+def validate_prices():
+    if not PRICE_FILE.exists():
+        raise FileNotFoundError(PRICE_FILE)
+
+    data = load_json(PRICE_FILE)
+
+    if not isinstance(data, dict):
+        raise ValueError("realtime_prices.json 형식 오류")
+
+    if not isinstance(data.get("stocks"), list):
+        raise ValueError("stocks 배열이 없습니다.")
+
+    seen = set()
+
+    for index, row in enumerate(data["stocks"]):
+        code = row.get("code")
+
+        if not validate_code(code):
+            raise ValueError(
+                f"주가 {index}: 종목 코드 오류"
+            )
+
+        if code in seen:
+            raise ValueError(
+                f"중복 주가 종목: {code}"
+            )
+
+        seen.add(code)
+
+        price = row.get("price")
+
+        if not isinstance(price, (int, float)):
+            raise ValueError(
+                f"주가 {index}: 가격 형식 오류"
+            )
+
+        if price <= 0:
+            raise ValueError(
+                f"주가 {index}: 가격 오류"
+            )
+
+    return len(seen)
+
+
+def main():
+    ranking_count = validate_ranking()
+    price_count = validate_prices()
+
+    print("데이터 검증 성공")
+    print(f"랭킹 데이터: {ranking_count}개")
+    print(f"주가 데이터: {price_count}개")
+
+
+if __name__ == "__main__":
+    main()
