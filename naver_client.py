@@ -1,13 +1,17 @@
 
+import logging
 import math
 import re
-import time
 import threading
+import time
+
+from datetime import date, datetime, timedelta
+from functools import lru_cache
 
 import requests
 
-from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from config import (
     NAVER_BASE_URL,
@@ -20,40 +24,76 @@ from config import (
     KST,
 )
 
-
-# ==========================================
-# 스레드별 Session
-# ==========================================
+logger = logging.getLogger(__name__)
 
 _thread_local = threading.local()
-
-
-def get_session():
-    if not hasattr(_thread_local, "session"):
-        session = requests.Session()
-        session.headers.update(NAVER_HEADERS)
-        _thread_local.session = session
-
-    return _thread_local.session
-
 
 # ==========================================
 # 종목 코드 검증
 # ==========================================
 
 def normalize_code(value):
+
     code = str(value or "").strip().upper()
+
+    if re.fullmatch(r"\d+\.0", code):
+        code = code[:-2]
 
     if re.fullmatch(r"\d{1,6}", code):
         code = code.zfill(6)
 
     if not re.fullmatch(r"\d{6}", code):
-        raise ValueError(f"잘못된 종목 코드: {value}")
+        raise ValueError(
+            f"잘못된 종목 코드: {value}"
+        )
 
     if code == "000000":
-        raise ValueError(f"잘못된 종목 코드: {value}")
+        raise ValueError(
+            f"잘못된 종목 코드: {value}"
+        )
 
     return code
+
+
+# ==========================================
+# 스레드별 HTTP Session
+# ==========================================
+
+def get_session():
+
+    if not hasattr(_thread_local, "session"):
+
+        session = requests.Session()
+
+        session.headers.update(NAVER_HEADERS)
+
+        retry = Retry(
+            total=0,
+            connect=0,
+            read=0,
+            redirect=0,
+            status=0,
+        )
+
+        adapter = HTTPAdapter(
+            max_retries=retry,
+            pool_connections=4,
+            pool_maxsize=4,
+        )
+
+        session.mount(
+            "https://",
+            adapter,
+        )
+
+        session.mount(
+            "http://",
+            adapter,
+        )
+
+        _thread_local.session = session
+
+    return _thread_local.session
 
 
 # ==========================================
@@ -61,20 +101,23 @@ def normalize_code(value):
 # ==========================================
 
 def parse_number(value):
+
     if value is None:
         return None
 
     try:
-        number = float(
+
+        result = float(
             str(value).replace(",", "").strip()
         )
 
-        if not math.isfinite(number):
+        if not math.isfinite(result):
             return None
 
-        return number
+        return result
 
     except (ValueError, TypeError):
+
         return None
 
 
@@ -83,14 +126,18 @@ def parse_number(value):
 # ==========================================
 
 def parse_date(value):
+
     if not value:
         return None
 
     try:
+
         return date.fromisoformat(
             str(value).strip()[:10]
         )
+
     except (ValueError, TypeError):
+
         return None
 
 
@@ -104,13 +151,20 @@ def request_json(
     timeout=REQUEST_TIMEOUT,
     retries=REQUEST_RETRIES,
 ):
+
     url = f"{NAVER_BASE_URL}/{endpoint}"
 
     session = get_session()
+
     last_error = None
 
     for attempt in range(retries + 1):
+
         try:
+
+            if REQUEST_DELAY > 0:
+                time.sleep(REQUEST_DELAY)
+
             response = session.get(
                 url,
                 params=params,
@@ -119,10 +173,20 @@ def request_json(
 
             response.raise_for_status()
 
-            data = response.json()
+            try:
+
+                data = response.json()
+
+            except ValueError as error:
+
+                raise ValueError(
+                    "API JSON 응답 파싱 실패"
+                ) from error
 
             if data is None:
-                raise ValueError("빈 API 응답")
+                raise ValueError(
+                    "빈 API 응답"
+                )
 
             return data
 
@@ -133,25 +197,48 @@ def request_json(
 
             last_error = error
 
-            print(
-                f"[NAVER API] "
-                f"{attempt + 1}/{retries + 1} 실패: {error}",
-                flush=True,
+            response = getattr(
+                error,
+                "response",
+                None,
+            )
+
+            status = (
+                response.status_code
+                if response is not None
+                else None
+            )
+
+            logger.warning(
+                "NAVER API 실패: endpoint=%s attempt=%s status=%s error=%s",
+                endpoint,
+                attempt + 1,
+                status,
+                error,
             )
 
             if attempt < retries:
-                status = getattr(
-                    getattr(error, "response", None),
-                    "status_code",
-                    None,
-                )
 
                 if status == 429:
-                    delay = min(5 * (attempt + 1), 15)
+
+                    delay = min(
+                        5 * (2 ** attempt),
+                        30,
+                    )
+
                 elif status and status >= 500:
-                    delay = min(3 * (attempt + 1), 10)
+
+                    delay = min(
+                        2 * (2 ** attempt),
+                        15,
+                    )
+
                 else:
-                    delay = min(attempt + 1, 5)
+
+                    delay = min(
+                        1 * (2 ** attempt),
+                        10,
+                    )
 
                 time.sleep(delay)
 
@@ -165,6 +252,7 @@ def request_json(
 # ==========================================
 
 def get_investor_data(code):
+
     code = normalize_code(code)
 
     data = request_json(
@@ -172,6 +260,7 @@ def get_investor_data(code):
     )
 
     if not isinstance(data, dict):
+
         raise ValueError(
             f"투자자 데이터 형식 오류: {code}"
         )
@@ -179,6 +268,7 @@ def get_investor_data(code):
     trend = data.get("dealTrendInfos")
 
     if not isinstance(trend, list):
+
         raise ValueError(
             f"dealTrendInfos 누락: {code}"
         )
@@ -191,6 +281,7 @@ def get_investor_data(code):
 # ==========================================
 
 def get_price_history(code):
+
     code = normalize_code(code)
 
     params = {
@@ -204,11 +295,13 @@ def get_price_history(code):
     )
 
     if not isinstance(data, list):
+
         raise ValueError(
             f"주가 데이터 형식 오류: {code}"
         )
 
     today = datetime.now(KST).date()
+
     start_date = today - timedelta(
         days=PRICE_HISTORY_DAYS
     )
@@ -216,6 +309,7 @@ def get_price_history(code):
     history = {}
 
     for item in data:
+
         if not isinstance(item, dict):
             continue
 
@@ -249,6 +343,7 @@ def get_price_history(code):
     )
 
     if len(result) < 2:
+
         raise RuntimeError(
             f"주가 데이터 부족: {code}"
         )
@@ -261,33 +356,22 @@ def get_price_history(code):
 # ==========================================
 
 def get_latest_price(code):
+
     history = get_price_history(code)
 
     latest = history[-1]
 
-    previous = (
-        history[-2]
-        if len(history) >= 2
-        else None
-    )
+    previous = history[-2]
 
     close = latest["close"]
 
-    previous_close = (
-        previous["close"]
-        if previous
-        else None
-    )
+    previous_close = previous["close"]
 
-    change = (
-        close - previous_close
-        if previous_close
-        else None
-    )
+    change = close - previous_close
 
     change_rate = (
         change / previous_close * 100
-        if previous_close
+        if previous_close > 0
         else None
     )
 
@@ -307,6 +391,7 @@ def get_latest_price(code):
 # ==========================================
 
 def test_connection(code="005930"):
+
     print("네이버 증권 API 연결 테스트")
 
     code = normalize_code(code)
@@ -330,11 +415,50 @@ def test_connection(code="005930"):
     return True
 
 
+# ==========================================
+# 연결 종료
+# ==========================================
+
+def close_session():
+
+    session = getattr(
+        _thread_local,
+        "session",
+        None,
+    )
+
+    if session is not None:
+
+        session.close()
+
+        del _thread_local.session
+
+
+# ==========================================
+# 실행 테스트
+# ==========================================
+
 if __name__ == "__main__":
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+    )
+
     try:
+
         test_connection()
 
         print("API 연결 테스트 성공")
 
     except Exception as error:
-        print(f"API 연결 테스트 실패: {error}")
+
+        print(
+            f"API 연결 테스트 실패: {error}"
+        )
+
+        raise SystemExit(1)
+
+    finally:
+
+        close_session()
