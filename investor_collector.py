@@ -2,8 +2,8 @@
 import logging
 import time
 
-from naver_client import get_stock_integration
-from stock_universe import get_stock_universe
+get_investor_data()
+load_stock_universe()
 from storage import save_ranking
 from utils import now_korea, parse_number
 
