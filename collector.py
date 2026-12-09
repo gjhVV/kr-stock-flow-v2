@@ -4,22 +4,29 @@ import time
 import logging
 
 from datetime import datetime
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
 from config import (
+    KST,
     DATA_DIR,
     RANKING_FILE,
-    PRICE_FILE,
-    KST,
+    PRICE_HISTORY_FILE,
+    STOCK_LIST_FILE,
+    INVESTORS,
     REQUEST_DELAY,
 )
 
-from stock_universe import get_stock_list
+from stock_universe import load_stock_universe
+
 from naver_client import (
     get_investor_data,
-    get_monthly_price_data,
+    get_price_history,
 )
 
+
+# ==========================================
+# 로그 설정
+# ==========================================
 
 logging.basicConfig(
     level=logging.INFO,
@@ -28,209 +35,252 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-INVESTORS = ("외국인", "기관", "개인")
 
-MAX_WORKERS = 3
+# ==========================================
+# 안전한 JSON 저장
+# ==========================================
 
+def save_json_atomic(path, data):
+    path = Path(path)
 
-def save_json(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
 
-    temp_path = path.with_suffix(".tmp")
+    temp_path = path.with_suffix(
+        path.suffix + ".tmp"
+    )
 
-    with temp_path.open("w", encoding="utf-8") as file:
+    with temp_path.open(
+        "w",
+        encoding="utf-8",
+    ) as file:
+
         json.dump(
             data,
             file,
             ensure_ascii=False,
             indent=2,
+            allow_nan=False,
         )
 
+        file.flush()
+
+    # 기존 파일은 완성된 새 파일로만 교체
     temp_path.replace(path)
 
 
-def parse_number(value):
-    if value is None:
-        return None
+# ==========================================
+# 투자자 데이터 변환
+# ==========================================
 
-    try:
-        return float(str(value).replace(",", ""))
-    except (ValueError, TypeError):
-        return None
-
-
-def collect_one_stock(stock):
-    code = stock["code"]
-
-    result = {
-        "code": code,
-        "name": stock["name"],
-        "market": stock["market"],
-        "investor_data": {},
-        "price_history": [],
-        "error": None,
-    }
-
-    try:
-        investor_response = get_investor_data(code)
-
-        deal_infos = investor_response["dealTrendInfos"]
-
-        for investor in INVESTORS:
-            matching = [
-                row for row in deal_infos
-                if row.get("traderName") == investor
-            ]
-
-            if matching:
-                result["investor_data"][investor] = matching
-
-        result["price_history"] = get_monthly_price_data(code)
-
-    except Exception as error:
-        result["error"] = str(error)
-
-        logger.warning(
-            "%s %s 수집 실패: %s",
-            code,
-            stock["name"],
-            error,
-        )
-
-    return result
-
-
-def build_ranking(results):
+def collect_investor_rows(stock, trend):
     rows = []
 
-    for stock in results:
-        if stock["error"]:
+    for item in trend:
+
+        if not isinstance(item, dict):
             continue
 
-        for investor, records in stock["investor_data"].items():
-            for rank, record in enumerate(records, start=1):
-                rows.append({
-                    "code": stock["code"],
-                    "name": stock["name"],
-                    "market": stock["market"],
-                    "investor": investor,
-                    "rank": rank,
-                    "net_quantity": parse_number(
-                        record.get("netBuyVolume")
-                    ),
-                    "net_amount": parse_number(
-                        record.get("netBuyValue")
-                    ),
-                    "close": None,
-                    "change": None,
-                    "change_rate": None,
-                    "dates": [],
-                    "price_history": stock["price_history"],
-                })
+        investor = (
+            item.get("investorCode")
+            or item.get("investorName")
+            or item.get("investor")
+        )
+
+        # 실제 API 필드 확인 후 매핑 확정 예정
+        investor_mapping = {
+            "FOREIGN": "외국인",
+            "INSTITUTION": "기관",
+            "INDIVIDUAL": "개인",
+            "외국인": "외국인",
+            "기관": "기관",
+            "개인": "개인",
+        }
+
+        investor_name = investor_mapping.get(
+            str(investor).strip().upper(),
+            investor_mapping.get(str(investor).strip()),
+        )
+
+        if investor_name not in INVESTORS:
+            continue
+
+        net_quantity = (
+            item.get("netVolume")
+            or item.get("netQuantity")
+            or item.get("net_quantity")
+        )
+
+        net_amount = (
+            item.get("netAmount")
+            or item.get("net_amount")
+        )
+
+        rows.append({
+            "code": stock["code"],
+            "name": stock["name"],
+            "market": stock["market"],
+            "investor": investor_name,
+            "net_quantity": net_quantity,
+            "net_amount": net_amount,
+            "date": (
+                item.get("localTradedAt")
+                or item.get("date")
+            ),
+        })
 
     return rows
 
 
-def build_prices(results, updated_at):
-    stocks = []
+# ==========================================
+# 전체 종목 수집
+# ==========================================
 
-    for stock in results:
-        history = stock["price_history"]
+def collect_all_stocks():
+    stocks = load_stock_universe()
 
-        if not history:
-            continue
-
-        latest = history[-1]
-        previous = history[-2] if len(history) >= 2 else None
-
-        price = latest["close"]
-        previous_close = previous["close"] if previous else None
-
-        change = (
-            price - previous_close
-            if previous_close is not None
-            else None
+    if not stocks:
+        raise RuntimeError(
+            "수집 대상 종목이 없습니다."
         )
 
-        change_rate = (
-            change / previous_close * 100
-            if previous_close
-            else None
+    logger.info(
+        "수집 시작: 전체 %s개 종목",
+        len(stocks),
+    )
+
+    ranking_rows = []
+    price_data = {}
+
+    success_count = 0
+    failure_count = 0
+
+    for index, stock in enumerate(stocks, start=1):
+
+        code = stock["code"]
+
+        logger.info(
+            "[%s/%s] %s %s",
+            index,
+            len(stocks),
+            code,
+            stock["name"],
         )
 
-        stocks.append({
-            "code": stock["code"],
-            "name": stock["name"],
-            "price": price,
-            "previous_close": previous_close,
-            "change": change,
-            "change_rate": change_rate,
-            "fetched_at": updated_at,
-        })
+        try:
+            trend = get_investor_data(code)
+
+            rows = collect_investor_rows(
+                stock,
+                trend,
+            )
+
+            if rows:
+                ranking_rows.extend(rows)
+
+            history = get_price_history(code)
+
+            price_data[code] = {
+                "code": code,
+                "name": stock["name"],
+                "market": stock["market"],
+                "price_history": history,
+                "latest": history[-1],
+            }
+
+            success_count += 1
+
+        except Exception as error:
+
+            failure_count += 1
+
+            logger.warning(
+                "%s 수집 실패: %s",
+                code,
+                error,
+            )
+
+        time.sleep(REQUEST_DELAY)
+
+    logger.info(
+        "수집 완료: 성공 %s / 실패 %s",
+        success_count,
+        failure_count,
+    )
+
+    if success_count == 0:
+        raise RuntimeError(
+            "전체 수집 실패. 기존 데이터를 유지합니다."
+        )
+
+    if not ranking_rows:
+        raise RuntimeError(
+            "투자자 데이터가 없습니다. 기존 데이터를 유지합니다."
+        )
 
     return {
-        "updated_at": updated_at,
-        "stocks": stocks,
+        "ranking": ranking_rows,
+        "prices": price_data,
+        "success_count": success_count,
+        "failure_count": failure_count,
+        "total_count": len(stocks),
     }
 
 
-def main():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+# ==========================================
+# 결과 저장
+# ==========================================
 
-    logger.info("국내 종목 목록 수집 시작")
-
-    universe = get_stock_list()
-
-    logger.info(
-        "수집 대상: %s개 종목",
-        len(universe),
-    )
-
-    results = []
-
-    with ThreadPoolExecutor(
-        max_workers=MAX_WORKERS
-    ) as executor:
-
-        futures = {
-            executor.submit(collect_one_stock, stock): stock
-            for stock in universe
-        }
-
-        for future in as_completed(futures):
-            stock = futures[future]
-
-            try:
-                results.append(future.result())
-            except Exception:
-                logger.exception(
-                    "%s 수집 처리 오류",
-                    stock["code"],
-                )
-
-            time.sleep(REQUEST_DELAY)
-
+def save_collection_result(result):
     updated_at = datetime.now(KST).isoformat()
 
-    ranking = build_ranking(results)
-    prices = build_prices(results, updated_at)
+    ranking_payload = {
+        "updated_at": updated_at,
+        "total_count": result["total_count"],
+        "success_count": result["success_count"],
+        "failure_count": result["failure_count"],
+        "stocks": result["ranking"],
+    }
 
-    save_json(RANKING_FILE, ranking)
-    save_json(PRICE_FILE, prices)
+    price_payload = {
+        "updated_at": updated_at,
+        "total_count": len(result["prices"]),
+        "stocks": result["prices"],
+    }
 
-    success = sum(
-        1 for stock in results
-        if not stock["error"]
+    save_json_atomic(
+        RANKING_FILE,
+        ranking_payload,
     )
 
-    logger.info("수집 완료")
-    logger.info("전체: %s", len(universe))
-    logger.info("성공: %s", success)
-    logger.info("실패: %s", len(universe) - success)
-    logger.info("랭킹 행: %s", len(ranking))
-    logger.info("주가 종목: %s", len(prices["stocks"]))
+    save_json_atomic(
+        PRICE_HISTORY_FILE,
+        price_payload,
+    )
+
+    logger.info("JSON 저장 완료")
+
+
+# ==========================================
+# 실행
+# ==========================================
+
+def main():
+    logger.info("국내 주식 데이터 수집 시작")
+
+    DATA_DIR.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    result = collect_all_stocks()
+
+    save_collection_result(result)
+
+    logger.info("전체 작업 완료")
 
 
 if __name__ == "__main__":
     main()
-
