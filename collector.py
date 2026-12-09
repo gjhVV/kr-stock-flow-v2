@@ -17,7 +17,10 @@ from config import (
     REQUEST_DELAY,
 )
 
-from stock_universe import load_stock_universe
+from stock_universe import (
+    load_stock_universe,
+    update_stock_universe,
+)
 
 from naver_client import (
     get_investor_data,
@@ -44,7 +47,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 
-# 모든 작업 스레드에 공통 적용되는 요청 간격 제어
 _request_lock = threading.Lock()
 _last_request_time = 0.0
 
@@ -61,15 +63,115 @@ def wait_request_interval():
 
         now = time.monotonic()
 
-        wait = (
-            REQUEST_DELAY
-            - (now - _last_request_time)
+        wait = REQUEST_DELAY - (
+            now - _last_request_time
         )
 
         if wait > 0:
             time.sleep(wait)
 
         _last_request_time = time.monotonic()
+
+
+# ==========================================
+# 종목 목록 자동 확보
+# ==========================================
+
+def ensure_stock_universe():
+
+    logger.info("국내 주식 종목 목록 확인")
+
+    stocks = []
+
+    # 1. 기존 종목 목록 확인
+    try:
+
+        stocks = load_stock_universe()
+
+        if stocks:
+
+            logger.info(
+                "기존 종목 목록 확인: %s개",
+                len(stocks),
+            )
+
+    except Exception as error:
+
+        logger.warning(
+            "기존 종목 목록 읽기 실패: %s",
+            error,
+        )
+
+        stocks = []
+
+    # 2. KRX 최신 종목 목록 갱신
+    try:
+
+        logger.info(
+            "KRX 종목 목록 갱신 시작"
+        )
+
+        payload = update_stock_universe()
+
+        logger.info(
+            "KRX 종목 목록 갱신 완료: 전체 %s개",
+            payload["total_count"],
+        )
+
+        logger.info(
+            "시장별 종목 수: %s",
+            payload["markets"],
+        )
+
+        stocks = load_stock_universe()
+
+    except Exception as error:
+
+        logger.exception(
+            "KRX 종목 목록 갱신 실패"
+        )
+
+        # 기존 정상 목록이 있으면 사용
+        if not stocks:
+
+            raise RuntimeError(
+                "KRX 종목 목록 확보 실패. "
+                "기존 종목 목록도 없습니다."
+            ) from error
+
+        logger.warning(
+            "기존 종목 목록으로 수집을 진행합니다: %s개",
+            len(stocks),
+        )
+
+    if not stocks:
+
+        raise RuntimeError(
+            "수집 대상 종목이 없습니다."
+        )
+
+    # 3. 시장별 종목 수 확인
+    market_counts = {}
+
+    for stock in stocks:
+
+        market = stock.get("market", "UNKNOWN")
+
+        market_counts[market] = (
+            market_counts.get(market, 0) + 1
+        )
+
+    logger.info(
+        "최종 수집 대상: %s개",
+        len(stocks),
+    )
+
+    logger.info(
+        "최종 시장별 종목 수: %s",
+        market_counts,
+    )
+
+    return stocks
 
 
 # ==========================================
@@ -81,6 +183,7 @@ def load_json(path):
     path = Path(path)
 
     if not path.exists():
+
         return {}
 
     try:
@@ -92,9 +195,16 @@ def load_json(path):
 
             data = json.load(file)
 
-        return data if isinstance(data, dict) else {}
+        return (
+            data
+            if isinstance(data, dict)
+            else {}
+        )
 
-    except (OSError, json.JSONDecodeError) as error:
+    except (
+        OSError,
+        json.JSONDecodeError,
+    ) as error:
 
         logger.error(
             "기존 데이터 읽기 실패: %s - %s",
@@ -166,6 +276,7 @@ INVESTOR_MAPPING = {
 def normalize_investor(value):
 
     if value is None:
+
         return None
 
     value = str(value).strip()
@@ -185,11 +296,15 @@ def collect_investor_rows(stock, trend):
     rows = []
 
     if not isinstance(trend, list):
-        raise ValueError("투자자 데이터 배열 오류")
+
+        raise ValueError(
+            "투자자 데이터 배열 오류"
+        )
 
     for item in trend:
 
         if not isinstance(item, dict):
+
             continue
 
         investor = (
@@ -203,6 +318,7 @@ def collect_investor_rows(stock, trend):
         )
 
         if investor_name not in INVESTORS:
+
             continue
 
         quantity = parse_number(
@@ -225,9 +341,11 @@ def collect_investor_rows(stock, trend):
         )
 
         if quantity is None or amount is None:
+
             continue
 
         if not traded_date:
+
             continue
 
         rows.append({
@@ -252,6 +370,7 @@ def index_old_ranking(payload):
     stocks = payload.get("stocks", [])
 
     if not isinstance(stocks, list):
+
         return {}
 
     result = {}
@@ -259,12 +378,19 @@ def index_old_ranking(payload):
     for row in stocks:
 
         if not isinstance(row, dict):
+
             continue
 
-        code = str(row.get("code", ""))
+        code = str(
+            row.get("code", "")
+        )
 
         if code:
-            result.setdefault(code, []).append(row)
+
+            result.setdefault(
+                code,
+                [],
+            ).append(row)
 
     return result
 
@@ -274,6 +400,7 @@ def index_old_prices(payload):
     stocks = payload.get("stocks", {})
 
     if not isinstance(stocks, dict):
+
         return {}
 
     return stocks
@@ -288,13 +415,17 @@ def collect_one_stock(stock):
     code = stock["code"]
 
     investor_rows = None
+
     price_result = None
 
     investor_error = None
+
     price_error = None
 
-    # 투자자 데이터 독립 수집
-    for attempt in range(MAX_STOCK_RETRIES + 1):
+    # 투자자 데이터 수집
+    for attempt in range(
+        MAX_STOCK_RETRIES + 1
+    ):
 
         try:
 
@@ -308,6 +439,7 @@ def collect_one_stock(stock):
             )
 
             if not investor_rows:
+
                 raise ValueError(
                     "유효한 투자자 데이터가 없습니다."
                 )
@@ -319,10 +451,13 @@ def collect_one_stock(stock):
             investor_error = error
 
             if attempt < MAX_STOCK_RETRIES:
+
                 time.sleep(1)
 
-    # 주가 데이터 독립 수집
-    for attempt in range(MAX_STOCK_RETRIES + 1):
+    # 주가 데이터 수집
+    for attempt in range(
+        MAX_STOCK_RETRIES + 1
+    ):
 
         try:
 
@@ -331,6 +466,7 @@ def collect_one_stock(stock):
             history = get_price_history(code)
 
             if not history:
+
                 raise ValueError(
                     "유효한 주가 데이터가 없습니다."
                 )
@@ -350,6 +486,7 @@ def collect_one_stock(stock):
             price_error = error
 
             if attempt < MAX_STOCK_RETRIES:
+
                 time.sleep(1)
 
     success = (
@@ -386,13 +523,12 @@ def merge_ranking(old_payload, new_results):
 
         if item["investor_rows"] is not None:
 
-            # 정상 갱신된 종목은 과거 해당 종목 데이터 교체
             result[code] = item["investor_rows"]
 
         else:
 
-            # 수집 실패 종목은 기존 데이터 유지
             if code in old_index:
+
                 result[code] = old_index[code]
 
     rows = []
@@ -410,9 +546,11 @@ def merge_ranking(old_payload, new_results):
             )
 
             if key in seen:
+
                 continue
 
             seen.add(key)
+
             rows.append(row)
 
     return rows
@@ -434,8 +572,6 @@ def merge_prices(old_payload, new_results):
 
             result[code] = item["price"]
 
-        # 실패하면 기존 가격 데이터 유지
-
     return result
 
 
@@ -445,9 +581,10 @@ def merge_prices(old_payload, new_results):
 
 def collect_all_stocks():
 
-    stocks = load_stock_universe()
+    stocks = ensure_stock_universe()
 
     if not stocks:
+
         raise RuntimeError(
             "수집 대상 종목이 없습니다."
         )
@@ -469,6 +606,7 @@ def collect_all_stocks():
     results = []
 
     success_count = 0
+
     failure_count = 0
 
     start_time = time.monotonic()
@@ -499,8 +637,11 @@ def collect_all_stocks():
                 results.append(item)
 
                 if item["success"]:
+
                     success_count += 1
+
                 else:
+
                     failure_count += 1
 
                 logger.info(
@@ -509,8 +650,12 @@ def collect_all_stocks():
                     len(stocks),
                     stock["code"],
                     stock["name"],
-                    "성공" if item["investor_rows"] is not None else "실패",
-                    "성공" if item["price"] is not None else "실패",
+                    "성공"
+                    if item["investor_rows"] is not None
+                    else "실패",
+                    "성공"
+                    if item["price"] is not None
+                    else "실패",
                 )
 
             except Exception:
@@ -522,11 +667,14 @@ def collect_all_stocks():
                     stock["code"],
                 )
 
-    elapsed = time.monotonic() - start_time
+    elapsed = (
+        time.monotonic() - start_time
+    )
 
     ratio = (
         success_count / len(stocks)
-        if stocks else 0
+        if stocks
+        else 0
     )
 
     logger.info(
@@ -583,7 +731,10 @@ def collect_all_stocks():
         "total_count": len(stocks),
         "investor_success_count": fresh_ranking_count,
         "price_success_count": fresh_price_count,
-        "elapsed_seconds": round(elapsed, 2),
+        "elapsed_seconds": round(
+            elapsed,
+            2,
+        ),
     }
 
 
@@ -615,7 +766,6 @@ def save_collection_result(result):
         "stocks": result["prices"],
     }
 
-    # 두 파일을 먼저 준비한 뒤 교체
     ranking_temp = RANKING_FILE.with_suffix(
         ".json.tmp"
     )
@@ -651,9 +801,13 @@ def save_collection_result(result):
 
                 file.flush()
 
-        ranking_temp.replace(RANKING_FILE)
+        ranking_temp.replace(
+            RANKING_FILE
+        )
 
-        price_temp.replace(PRICE_HISTORY_FILE)
+        price_temp.replace(
+            PRICE_HISTORY_FILE
+        )
 
     finally:
 
@@ -663,6 +817,7 @@ def save_collection_result(result):
         ):
 
             if path.exists():
+
                 path.unlink()
 
     logger.info(
@@ -708,4 +863,5 @@ def main():
 
 
 if __name__ == "__main__":
+
     main()
