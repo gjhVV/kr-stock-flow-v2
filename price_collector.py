@@ -2,56 +2,81 @@
 import logging
 import time
 
-from datetime import timedelta
+from datetime import date, timedelta
 
-from naver_client import get_stock_prices
+from naver_client import (
+    get_price_history,
+    normalize_code,
+)
+
 from stock_universe import get_stock_universe
-from storage import load_prices, save_prices
-from utils import today_korea, now_korea, parse_number
+
+from storage import (
+    load_prices,
+    save_prices,
+)
+
+from utils import (
+    today_korea,
+    now_korea,
+)
 
 
 logger = logging.getLogger(__name__)
 
 
+# ==========================================
+# 개별 종목 주가 수집
+# ==========================================
+
 def collect_stock_price(stock_info):
-    """개별 종목의 주가 및 최근 1개월 이력 수집"""
 
-    code = stock_info["code"]
+    code = normalize_code(stock_info["code"])
 
-    rows = get_stock_prices(code, page_size=60)
+    rows = get_price_history(code)
 
     today = today_korea()
+
     start_date = today - timedelta(days=45)
 
     history = {}
 
     for row in rows:
+
         if not isinstance(row, dict):
             continue
 
-        traded_date = row.get("localTradedAt")
+        traded_date = row.get("date")
 
         if not traded_date:
             continue
 
-        traded_date = str(traded_date)[:10]
-
         try:
-            from datetime import date
-            parsed_date = date.fromisoformat(traded_date)
-        except ValueError:
+
+            parsed_date = date.fromisoformat(
+                str(traded_date)[:10]
+            )
+
+        except (ValueError, TypeError):
             continue
 
-        close = parse_number(row.get("closePrice"))
+        close = row.get("close")
 
-        if close is None or close <= 0:
+        try:
+            close = float(close)
+        except (ValueError, TypeError):
+            continue
+
+        if close <= 0:
             continue
 
         if not start_date <= parsed_date <= today:
             continue
 
-        history[traded_date] = {
-            "date": traded_date,
+        key = parsed_date.isoformat()
+
+        history[key] = {
+            "date": key,
             "close": close,
         }
 
@@ -60,8 +85,11 @@ def collect_stock_price(stock_info):
         key=lambda item: item["date"],
     )
 
-    if not result:
-        raise RuntimeError(f"유효한 종가 없음: {code}")
+    if len(result) < 2:
+
+        raise RuntimeError(
+            f"유효한 주가 데이터 부족: {code}"
+        )
 
     return {
         "code": code,
@@ -73,45 +101,83 @@ def collect_stock_price(stock_info):
     }
 
 
+# ==========================================
+# 전체 종목 주가 수집
+# ==========================================
+
 def collect_all_prices(delay=0.25):
-    """전체 종목 주가 수집"""
 
     universe = get_stock_universe()
 
+    if not universe:
+
+        raise RuntimeError(
+            "종목 목록이 없습니다."
+        )
+
     previous = load_prices()
-    previous_stocks = {
-        item["code"]: item
-        for item in previous.get("stocks", [])
-        if isinstance(item, dict) and item.get("code")
-    }
+
+    previous_stocks = {}
+
+    for item in previous.get("stocks", []):
+
+        if not isinstance(item, dict):
+            continue
+
+        try:
+            code = normalize_code(item.get("code"))
+        except ValueError:
+            continue
+
+        previous_stocks[code] = item
 
     collected = {}
+
     failed = []
+
+    success_count = 0
 
     total = len(universe)
 
-    logger.info("주가 수집 시작: %s개 종목", total)
+    logger.info(
+        "주가 수집 시작: %s개 종목",
+        total,
+    )
 
-    for index, stock_info in enumerate(universe, start=1):
-        code = stock_info["code"]
+    for index, stock_info in enumerate(
+        universe,
+        start=1,
+    ):
+
+        code = normalize_code(
+            stock_info["code"]
+        )
 
         try:
-            result = collect_stock_price(stock_info)
+
+            result = collect_stock_price(
+                stock_info
+            )
+
             collected[code] = result
 
+            success_count += 1
+
         except Exception as error:
+
             failed.append({
                 "code": code,
                 "name": stock_info["name"],
                 "error": str(error),
             })
 
-            # 기존 정상 데이터가 있으면 보존
+            # 이전 정상 데이터 유지
             if code in previous_stocks:
+
                 collected[code] = previous_stocks[code]
 
             logger.warning(
-                "[%s/%s] 실패 %s: %s",
+                "[%s/%s] 주가 수집 실패 %s: %s",
                 index,
                 total,
                 code,
@@ -119,26 +185,35 @@ def collect_all_prices(delay=0.25):
             )
 
         if index % 50 == 0 or index == total:
+
             logger.info(
-                "진행률 %s/%s · 성공 %s · 실패 %s",
+                "진행률 %s/%s · 신규 성공 %s · 실패 %s · 보존 %s",
                 index,
                 total,
-                len(collected),
+                success_count,
                 len(failed),
+                len(collected) - success_count,
             )
 
-        time.sleep(delay)
+        if index < total:
+
+            time.sleep(
+                max(0, delay)
+            )
 
     if not collected:
-        raise RuntimeError("수집된 주가 데이터가 없습니다.")
+
+        raise RuntimeError(
+            "수집된 주가 데이터가 없습니다."
+        )
 
     result = {
-        "updated_at": now_korea().isoformat(timespec="seconds"),
-        "total_count": total,
-        "success_count": len(collected) - sum(
-            1 for item in failed
-            if item["code"] in previous_stocks
+        "updated_at": now_korea().isoformat(
+            timespec="seconds"
         ),
+        "total_count": total,
+        "success_count": success_count,
+        "preserved_count": len(collected) - success_count,
         "failed_count": len(failed),
         "failed": failed,
         "stocks": sorted(
@@ -150,18 +225,68 @@ def collect_all_prices(delay=0.25):
     save_prices(result)
 
     logger.info(
-        "주가 저장 완료: %s개",
-        len(result["stocks"]),
+        "주가 데이터 저장 완료"
+    )
+
+    logger.info(
+        "신규 수집 성공: %s",
+        success_count,
+    )
+
+    logger.info(
+        "기존 데이터 보존: %s",
+        result["preserved_count"],
+    )
+
+    logger.info(
+        "수집 실패: %s",
+        len(failed),
     )
 
     return result
 
 
+# ==========================================
+# 직접 실행
+# ==========================================
+
 if __name__ == "__main__":
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
 
-    collect_all_prices()
+    try:
 
+        result = collect_all_prices()
+
+        print("\n주가 수집 완료")
+
+        print(
+            "전체 종목:",
+            result["total_count"],
+        )
+
+        print(
+            "신규 성공:",
+            result["success_count"],
+        )
+
+        print(
+            "기존 데이터 보존:",
+            result["preserved_count"],
+        )
+
+        print(
+            "실패:",
+            result["failed_count"],
+        )
+
+    except Exception:
+
+        logger.exception(
+            "전체 주가 수집 실패"
+        )
+
+        raise SystemExit(1)
