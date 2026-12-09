@@ -17,7 +17,7 @@ from config import (
 
 
 # ==========================================
-# 공통 결과 관리
+# 검증 결과
 # ==========================================
 
 class ValidationResult:
@@ -50,12 +50,10 @@ class ValidationResult:
         print(f"오류: {len(self.errors)}")
         print(f"경고: {len(self.warnings)}")
 
-        if self.stats:
+        print("\n[데이터 현황]")
 
-            print("\n[데이터 현황]")
-
-            for key, value in self.stats.items():
-                print(f"- {key}: {value}")
+        for key, value in self.stats.items():
+            print(f"- {key}: {value}")
 
         if self.errors:
 
@@ -78,7 +76,7 @@ class ValidationResult:
 
 
 # ==========================================
-# JSON 읽기
+# JSON 로딩
 # ==========================================
 
 def load_json(path, result):
@@ -104,7 +102,7 @@ def load_json(path, result):
 
         result.check(
             isinstance(data, dict),
-            f"JSON 최상위 형식 오류: {path.name}",
+            f"JSON 형식 오류: {path.name}",
         )
 
         return data if isinstance(data, dict) else None
@@ -112,7 +110,7 @@ def load_json(path, result):
     except (json.JSONDecodeError, OSError) as error:
 
         result.errors.append(
-            f"JSON 읽기 실패: {path.name} - {error}"
+            f"JSON 읽기 실패: {path.name}: {error}"
         )
 
         return None
@@ -134,7 +132,6 @@ def valid_number(value):
         return math.isfinite(number)
 
     except (ValueError, TypeError, OverflowError):
-
         return False
 
 
@@ -170,7 +167,6 @@ def valid_date(value):
         )
 
     except (ValueError, TypeError):
-
         return False
 
 
@@ -179,9 +175,10 @@ def is_future_date(value):
     if not valid_date(value):
         return False
 
-    return date.fromisoformat(
-        value[:10]
-    ) > datetime.now(KST).date()
+    return (
+        date.fromisoformat(value[:10])
+        > datetime.now(KST).date()
+    )
 
 
 # ==========================================
@@ -202,7 +199,7 @@ def validate_stock_universe(result):
 
     result.check(
         isinstance(stocks, list),
-        "종목 목록 형식 오류",
+        "종목 목록 배열 오류",
     )
 
     if not isinstance(stocks, list):
@@ -234,8 +231,8 @@ def validate_stock_universe(result):
 
         result.check(
             isinstance(stock.get("name"), str)
-            and bool(stock.get("name").strip()),
-            f"종목명 누락: {code}",
+            and bool(stock.get("name", "").strip()),
+            f"종목명 오류: {code}",
         )
 
         market = stock.get("market")
@@ -256,27 +253,27 @@ def validate_stock_universe(result):
                 f"중복 종목코드: {code}"
             )
 
-        codes.add(code)
+        if valid_code(code):
+            codes.add(code)
 
         if market in market_counts:
             market_counts[market] += 1
 
     result.check(
-        len(stocks) > 0,
-        "종목 목록이 비어 있습니다.",
+        len(codes) > 0,
+        "유효한 종목 목록이 없습니다.",
     )
 
     result.stats["전체 종목"] = len(codes)
 
     for market, count in market_counts.items():
-
-        result.stats[MARKETS[market]] = count
+        result.stats[market] = count
 
     return codes
 
 
 # ==========================================
-# 투자자 데이터 검증
+# 투자자 수급 검증
 # ==========================================
 
 def validate_ranking(result, stock_codes):
@@ -289,11 +286,14 @@ def validate_ranking(result, stock_codes):
     if data is None:
         return
 
-    rows = data.get("stocks")
+    rows = data.get(
+        "rows",
+        data.get("stocks", []),
+    )
 
     result.check(
         isinstance(rows, list),
-        "투자자 데이터 형식 오류",
+        "투자자 데이터 배열 오류",
     )
 
     if not isinstance(rows, list):
@@ -301,7 +301,7 @@ def validate_ranking(result, stock_codes):
 
     result.check(
         len(rows) > 0,
-        "투자자 데이터가 없습니다.",
+        "투자자 데이터가 비어 있습니다.",
     )
 
     seen = set()
@@ -324,12 +324,14 @@ def validate_ranking(result, stock_codes):
             continue
 
         code = row.get("code")
+
         investor = row.get("investor")
+
         traded_date = row.get("date")
 
         result.check(
             valid_code(code),
-            f"투자자 데이터 종목코드 오류: {code}",
+            f"수급 종목코드 오류: {code}",
         )
 
         result.check(
@@ -356,7 +358,7 @@ def validate_ranking(result, stock_codes):
 
             result.check(
                 not is_future_date(traded_date),
-                f"미래 거래일 데이터: {code}",
+                f"미래 거래일: {code}",
             )
 
             dates.add(traded_date[:10])
@@ -378,7 +380,7 @@ def validate_ranking(result, stock_codes):
         if key in seen:
 
             result.errors.append(
-                f"중복 투자자 데이터: {key}"
+                f"중복 수급 데이터: {key}"
             )
 
         seen.add(key)
@@ -394,15 +396,10 @@ def validate_ranking(result, stock_codes):
 
         result.stats[f"{investor} 데이터"] = count
 
-    if not any(investor_counts.values()):
-
-        result.warn(
-            "유효한 투자자 데이터가 없습니다."
-        )
-
 
 # ==========================================
 # 주가 데이터 검증
+# stocks 배열 구조
 # ==========================================
 
 def validate_prices(result, stock_codes):
@@ -418,11 +415,11 @@ def validate_prices(result, stock_codes):
     stocks = data.get("stocks")
 
     result.check(
-        isinstance(stocks, dict),
-        "주가 데이터 형식 오류",
+        isinstance(stocks, list),
+        "주가 데이터는 배열이어야 합니다.",
     )
 
-    if not isinstance(stocks, dict):
+    if not isinstance(stocks, list):
         return
 
     result.check(
@@ -430,34 +427,48 @@ def validate_prices(result, stock_codes):
         "주가 데이터가 비어 있습니다.",
     )
 
+    seen_codes = set()
+
     total_history = 0
 
-    for code, stock in stocks.items():
+    for stock in stocks:
+
+        if not isinstance(stock, dict):
+
+            result.errors.append(
+                "주가 종목 데이터 형식 오류"
+            )
+
+            continue
+
+        code = stock.get("code")
 
         result.check(
             valid_code(code),
             f"주가 종목코드 오류: {code}",
         )
 
-        if stock_codes and code not in stock_codes:
-
-            result.warn(
-                f"종목 목록에 없는 주가 데이터: {code}"
-            )
-
-        if not isinstance(stock, dict):
+        if code in seen_codes:
 
             result.errors.append(
-                f"주가 데이터 항목 오류: {code}"
+                f"주가 종목 중복: {code}"
             )
 
-            continue
+        seen_codes.add(code)
+
+        if valid_code(code) and stock_codes:
+
+            if code not in stock_codes:
+
+                result.warn(
+                    f"종목 목록에 없는 주가 데이터: {code}"
+                )
 
         history = stock.get("price_history")
 
         result.check(
-            isinstance(history, list) and len(history) >= 2,
-            f"주가 이력 부족: {code}",
+            isinstance(history, list) and len(history) >= 1,
+            f"주가 이력 없음: {code}",
         )
 
         if not isinstance(history, list):
@@ -466,6 +477,7 @@ def validate_prices(result, stock_codes):
         total_history += len(history)
 
         previous_date = None
+
         seen_dates = set()
 
         for item in history:
@@ -479,6 +491,7 @@ def validate_prices(result, stock_codes):
                 continue
 
             traded_date = item.get("date")
+
             close = item.get("close")
 
             result.check(
@@ -503,7 +516,7 @@ def validate_prices(result, stock_codes):
 
                 result.check(
                     current_date not in seen_dates,
-                    f"주가 날짜 중복: {code} {current_date}",
+                    f"주가 날짜 중복: {code}",
                 )
 
                 seen_dates.add(current_date)
@@ -517,28 +530,36 @@ def validate_prices(result, stock_codes):
 
                 previous_date = current_date
 
-        latest = stock.get("latest")
+        if history:
 
-        if history and isinstance(latest, dict):
+            latest_date = stock.get("date")
 
-            result.check(
-                latest.get("date") == history[-1].get("date"),
-                f"최신 종가 정보 불일치: {code}",
-            )
+            if latest_date is not None:
 
-        elif latest is not None:
+                result.check(
+                    latest_date == history[-1].get("date"),
+                    f"최신 주가 날짜 불일치: {code}",
+                )
 
-            result.errors.append(
-                f"최신 종가 데이터 형식 오류: {code}"
-            )
+            latest_close = stock.get("close")
 
-    result.stats["주가 종목"] = len(stocks)
+            if latest_close is not None:
+
+                result.check(
+                    valid_number(latest_close)
+                    and float(latest_close) == float(
+                        history[-1].get("close", 0)
+                    ),
+                    f"최신 종가 불일치: {code}",
+                )
+
+    result.stats["주가 종목"] = len(seen_codes)
 
     result.stats["전체 주가 이력"] = total_history
 
 
 # ==========================================
-# 전체 검증
+# 전체 데이터 검증
 # ==========================================
 
 def validate_all():
@@ -546,7 +567,7 @@ def validate_all():
     result = ValidationResult()
 
     print(
-        "국내 주식 데이터 전체 검증 시작"
+        "\n국내 주식 데이터 전체 검증 시작"
     )
 
     stock_codes = validate_stock_universe(
