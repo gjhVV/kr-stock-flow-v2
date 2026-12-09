@@ -3,10 +3,10 @@ import json
 import logging
 import re
 
+import requests
+
 from datetime import datetime
 from functools import lru_cache
-
-import requests
 
 from config import (
     DATA_DIR,
@@ -15,6 +15,7 @@ from config import (
     KST,
     REQUEST_TIMEOUT,
     REQUEST_RETRIES,
+    MIN_EXPECTED_STOCKS,
 )
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,12 @@ KRX_HEADERS = {
     "Content-Type": "application/x-www-form-urlencoded",
 }
 
-MIN_EXPECTED_STOCKS = 100
+ALLOWED_TYPES = {
+    "COMMON",
+    "일반주식",
+    "보통주",
+    "주권",
+}
 
 
 def normalize_code(value):
@@ -77,16 +83,10 @@ def normalize_stock(row):
     if market not in MARKETS:
         return None
 
-    # KRX 응답의 실제 유형값 확인 전에는
-    # 확인되지 않은 유형을 일반주식으로 간주하지 않음
-    allowed_types = {
-        "COMMON",
-        "일반주식",
-        "보통주",
-        "주권",
-    }
+    if stock_type not in ALLOWED_TYPES:
+        return None
 
-    if stock_type not in allowed_types:
+    if "ETF" in stock_type or "ETN" in stock_type:
         return None
 
     return {
@@ -105,12 +105,15 @@ def deduplicate_stocks(rows):
 
         stock = normalize_stock(row)
 
-        if stock:
+        if stock is not None:
             stocks.setdefault(stock["code"], stock)
 
     return sorted(
         stocks.values(),
-        key=lambda x: (x["market"], x["code"]),
+        key=lambda item: (
+            item["market"],
+            item["code"],
+        ),
     )
 
 
@@ -139,70 +142,60 @@ def fetch_krx_market(market):
 
     last_error = None
 
-    with requests.Session() as session:
+    for attempt in range(REQUEST_RETRIES + 1):
 
-        for attempt in range(REQUEST_RETRIES + 1):
+        try:
 
-            try:
+            response = requests.post(
+                KRX_BASE_URL,
+                headers=KRX_HEADERS,
+                data=params,
+                timeout=REQUEST_TIMEOUT,
+            )
 
-                response = session.post(
-                    KRX_BASE_URL,
-                    headers=KRX_HEADERS,
-                    data=params,
-                    timeout=REQUEST_TIMEOUT,
+            response.raise_for_status()
+
+            payload = response.json()
+            rows = payload.get("OutBlock_1", [])
+
+            if not isinstance(rows, list):
+                raise ValueError("KRX 응답 구조 오류")
+
+            result = []
+
+            for row in rows:
+
+                stock = normalize_stock({
+                    "code": row.get("ISU_SRT_CD"),
+                    "name": row.get("ISU_ABBRV"),
+                    "market": market,
+                    "stock_type": row.get("KIND_STKCERT_TP_NM"),
+                })
+
+                if stock:
+                    result.append(stock)
+
+            if not result:
+                raise ValueError(
+                    f"{market} 일반주식 데이터 없음"
                 )
 
-                response.raise_for_status()
+            return result
 
-                payload = response.json()
+        except Exception as error:
 
-                if not isinstance(payload, dict):
-                    raise ValueError("KRX 응답 형식 오류")
+            last_error = error
 
-                rows = payload.get("OutBlock_1")
-
-                if not isinstance(rows, list):
-                    raise ValueError(
-                        "KRX OutBlock_1 응답 누락"
-                    )
-
-                result = []
-
-                for row in rows:
-
-                    stock = normalize_stock({
-                        "code": row.get("ISU_SRT_CD"),
-                        "name": row.get("ISU_ABBRV"),
-                        "market": market,
-                        "stock_type": row.get(
-                            "KIND_STKCERT_TP_NM"
-                        ),
-                    })
-
-                    if stock:
-                        result.append(stock)
-
-                if not result:
-                    raise ValueError(
-                        f"{market} 일반주식 데이터 없음"
-                    )
-
-                return result
-
-            except Exception as error:
-
-                last_error = error
-
-                logger.warning(
-                    "%s 수집 실패 %s/%s: %s",
-                    market,
-                    attempt + 1,
-                    REQUEST_RETRIES + 1,
-                    error,
-                )
+            logger.warning(
+                "%s 수집 실패 %s/%s: %s",
+                market,
+                attempt + 1,
+                REQUEST_RETRIES + 1,
+                error,
+            )
 
     raise RuntimeError(
-        f"{market} 수집 최종 실패: {last_error}"
+        f"{market} 최종 수집 실패: {last_error}"
     )
 
 
@@ -212,19 +205,24 @@ def fetch_stock_universe():
 
     for market in MARKETS:
 
+        logger.info("%s 종목 수집 시작", market)
+
         stocks = fetch_krx_market(market)
 
-        if len(stocks) < 10:
-            raise RuntimeError(
-                f"{market} 종목 수 비정상: {len(stocks)}"
-            )
+        logger.info(
+            "%s 수집 완료: %s개",
+            market,
+            len(stocks),
+        )
 
         all_stocks.extend(stocks)
 
     stocks = deduplicate_stocks(all_stocks)
 
     if len(stocks) < MIN_EXPECTED_STOCKS:
-        raise RuntimeError("전체 종목 수 부족")
+        raise RuntimeError(
+            "종목 수가 비정상적으로 적습니다."
+        )
 
     return stocks
 
@@ -234,7 +232,7 @@ def save_stock_universe(stocks):
     stocks = deduplicate_stocks(stocks)
 
     if len(stocks) < MIN_EXPECTED_STOCKS:
-        raise ValueError("종목 수 부족")
+        raise ValueError("종목 수가 부족합니다.")
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -283,20 +281,29 @@ def _load_stock_cache():
         "r",
         encoding="utf-8",
     ) as file:
-
         payload = json.load(file)
 
-    stocks = deduplicate_stocks(
-        payload.get("stocks", [])
-    )
+    if not isinstance(payload, dict):
+        raise ValueError("종목 목록 JSON 형식 오류")
+
+    rows = payload.get("stocks", [])
+
+    if not isinstance(rows, list):
+        raise ValueError("종목 목록 배열 오류")
+
+    stocks = deduplicate_stocks(rows)
 
     if not stocks:
-        raise ValueError("유효한 종목 목록 없음")
+        raise ValueError("유효한 종목이 없습니다.")
 
     return tuple(
         dict(stock)
         for stock in stocks
     )
+
+
+def clear_stock_cache():
+    _load_stock_cache.cache_clear()
 
 
 def load_stock_universe():
@@ -308,20 +315,35 @@ def load_stock_universe():
 
 
 def get_stock_universe():
-
     return load_stock_universe()
 
 
-def clear_stock_cache():
+def get_market_stocks(stocks, market):
 
-    _load_stock_cache.cache_clear()
+    market = market.upper()
+
+    if market not in MARKETS:
+        raise ValueError(f"지원하지 않는 시장: {market}")
+
+    return [
+        stock
+        for stock in stocks
+        if stock["market"] == market
+    ]
 
 
 def update_stock_universe():
 
     stocks = fetch_stock_universe()
 
-    return save_stock_universe(stocks)
+    payload = save_stock_universe(stocks)
+
+    logger.info(
+        "종목 목록 갱신 완료: %s개",
+        payload["total_count"],
+    )
+
+    return payload
 
 
 if __name__ == "__main__":
@@ -330,5 +352,5 @@ if __name__ == "__main__":
 
     payload = update_stock_universe()
 
-    print(payload["total_count"])
-    print(payload["markets"])
+    print("전체 종목:", payload["total_count"])
+    print("시장별:", payload["markets"])
