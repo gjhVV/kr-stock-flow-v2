@@ -2,13 +2,14 @@
 import logging
 import time
 
-get_investor_data()
-load_stock_universe()
+from naver_client import get_stock_integration
+from stock_universe import get_stock_universe
 from storage import save_ranking
 from utils import now_korea, parse_number
 
 
 logger = logging.getLogger(__name__)
+
 
 INVESTORS = {
     "외국인": "외국인",
@@ -17,12 +18,31 @@ INVESTORS = {
 }
 
 
+QUANTITY_KEYS = [
+    "netBuyQuantity",
+    "netBuyQty",
+    "netBuyVolume",
+    "netQuantity",
+]
+
+AMOUNT_KEYS = [
+    "netBuyAmount",
+    "netAmount",
+    "netBuyValue",
+]
+
+
 def find_value(data, keys):
     """여러 후보 키에서 값 찾기"""
 
+    if not isinstance(data, dict):
+        return None
+
     for key in keys:
-        if key in data and data[key] is not None:
-            return data[key]
+        value = data.get(key)
+
+        if value is not None:
+            return value
 
     return None
 
@@ -34,7 +54,13 @@ def collect_stock_investors(stock_info):
 
     response = get_stock_integration(code)
 
-    trend_infos = response["dealTrendInfos"]
+    if not isinstance(response, dict):
+        raise ValueError("잘못된 API 응답 형식")
+
+    trend_infos = response.get("dealTrendInfos")
+
+    if not isinstance(trend_infos, list):
+        raise ValueError("dealTrendInfos 데이터가 없습니다.")
 
     results = []
 
@@ -48,7 +74,7 @@ def collect_stock_investors(stock_info):
                 or item.get("investorName")
                 or item.get("name")
                 or ""
-            ) == api_name
+            ).strip() == api_name
         ]
 
         if not matched:
@@ -57,26 +83,11 @@ def collect_stock_investors(stock_info):
         row = matched[0]
 
         net_quantity = parse_number(
-            find_value(
-                row,
-                [
-                    "netBuyQuantity",
-                    "netBuyQty",
-                    "netBuyVolume",
-                    "netQuantity",
-                ],
-            )
+            find_value(row, QUANTITY_KEYS)
         )
 
         net_amount = parse_number(
-            find_value(
-                row,
-                [
-                    "netBuyAmount",
-                    "netAmount",
-                    "netBuyValue",
-                ],
-            )
+            find_value(row, AMOUNT_KEYS)
         )
 
         if net_quantity is None:
@@ -104,6 +115,9 @@ def collect_all_investors(delay=0.25):
     all_rows = []
     failed = []
 
+    api_success_count = 0
+    empty_count = 0
+
     total = len(universe)
 
     logger.info(
@@ -115,12 +129,19 @@ def collect_all_investors(delay=0.25):
 
         try:
             rows = collect_stock_investors(stock_info)
-            all_rows.extend(rows)
+
+            api_success_count += 1
+
+            if rows:
+                all_rows.extend(rows)
+            else:
+                empty_count += 1
 
         except Exception as error:
+
             failed.append({
-                "code": stock_info["code"],
-                "name": stock_info["name"],
+                "code": stock_info.get("code"),
+                "name": stock_info.get("name"),
                 "error": str(error),
             })
 
@@ -128,20 +149,24 @@ def collect_all_investors(delay=0.25):
                 "[%s/%s] 수집 실패 %s: %s",
                 index,
                 total,
-                stock_info["code"],
+                stock_info.get("code"),
                 error,
             )
 
         if index % 50 == 0 or index == total:
+
             logger.info(
-                "진행률 %s/%s · 데이터 %s · 실패 %s",
+                "진행률 %s/%s · 데이터 %s행 · API 성공 %s · 빈 데이터 %s · 실패 %s",
                 index,
                 total,
                 len(all_rows),
+                api_success_count,
+                empty_count,
                 len(failed),
             )
 
-        time.sleep(delay)
+        if index < total:
+            time.sleep(max(0, delay))
 
     if not all_rows:
         raise RuntimeError(
@@ -153,7 +178,9 @@ def collect_all_investors(delay=0.25):
             timespec="seconds"
         ),
         "total_count": total,
-        "success_count": total - len(failed),
+        "api_success_count": api_success_count,
+        "data_success_count": total - empty_count - len(failed),
+        "empty_count": empty_count,
         "failed_count": len(failed),
         "failed": failed,
         "rows": all_rows,
@@ -177,4 +204,3 @@ if __name__ == "__main__":
     )
 
     collect_all_investors()
-
