@@ -2,10 +2,18 @@
 import logging
 import time
 
-from naver_client import get_stock_integration
+from datetime import datetime
+
+from naver_client import (
+    get_investor_data,
+    parse_number,
+)
+
 from stock_universe import get_stock_universe
+
 from storage import save_ranking
-from utils import now_korea, parse_number
+
+from utils import now_korea
 
 
 logger = logging.getLogger(__name__)
@@ -31,14 +39,21 @@ AMOUNT_KEYS = [
     "netBuyValue",
 ]
 
+DATE_KEYS = [
+    "date",
+    "tradeDate",
+    "localTradedAt",
+    "businessDate",
+]
+
 
 def find_value(data, keys):
-    """여러 후보 키에서 값 찾기"""
 
     if not isinstance(data, dict):
         return None
 
     for key in keys:
+
         value = data.get(key)
 
         if value is not None:
@@ -48,19 +63,10 @@ def find_value(data, keys):
 
 
 def collect_stock_investors(stock_info):
-    """개별 종목 투자자 수급 데이터"""
 
     code = stock_info["code"]
 
-    response = get_stock_integration(code)
-
-    if not isinstance(response, dict):
-        raise ValueError("잘못된 API 응답 형식")
-
-    trend_infos = response.get("dealTrendInfos")
-
-    if not isinstance(trend_infos, list):
-        raise ValueError("dealTrendInfos 데이터가 없습니다.")
+    trend_infos = get_investor_data(code)
 
     results = []
 
@@ -93,6 +99,17 @@ def collect_stock_investors(stock_info):
         if net_quantity is None:
             continue
 
+        raw_date = find_value(row, DATE_KEYS)
+
+        trade_date = None
+
+        if raw_date:
+            try:
+                trade_date = str(raw_date)[:10]
+                datetime.fromisoformat(trade_date)
+            except ValueError:
+                trade_date = None
+
         results.append({
             "code": code,
             "name": stock_info["name"],
@@ -101,6 +118,7 @@ def collect_stock_investors(stock_info):
             "net_quantity": net_quantity,
             "net_amount": net_amount,
             "rank": parse_number(row.get("rank")),
+            "date": trade_date,
             "dates": [],
         })
 
@@ -108,7 +126,6 @@ def collect_stock_investors(stock_info):
 
 
 def collect_all_investors(delay=0.25):
-    """전체 종목 투자자 수급 수집"""
 
     universe = get_stock_universe()
 
@@ -128,6 +145,7 @@ def collect_all_investors(delay=0.25):
     for index, stock_info in enumerate(universe, start=1):
 
         try:
+
             rows = collect_stock_investors(stock_info)
 
             api_success_count += 1
@@ -140,8 +158,8 @@ def collect_all_investors(delay=0.25):
         except Exception as error:
 
             failed.append({
-                "code": stock_info.get("code"),
-                "name": stock_info.get("name"),
+                "code": stock_info["code"],
+                "name": stock_info["name"],
                 "error": str(error),
             })
 
@@ -149,19 +167,17 @@ def collect_all_investors(delay=0.25):
                 "[%s/%s] 수집 실패 %s: %s",
                 index,
                 total,
-                stock_info.get("code"),
+                stock_info["code"],
                 error,
             )
 
         if index % 50 == 0 or index == total:
 
             logger.info(
-                "진행률 %s/%s · 데이터 %s행 · API 성공 %s · 빈 데이터 %s · 실패 %s",
+                "진행률 %s/%s · 데이터 %s · 실패 %s",
                 index,
                 total,
                 len(all_rows),
-                api_success_count,
-                empty_count,
                 len(failed),
             )
 
@@ -169,9 +185,7 @@ def collect_all_investors(delay=0.25):
             time.sleep(max(0, delay))
 
     if not all_rows:
-        raise RuntimeError(
-            "투자자 수급 데이터가 없습니다."
-        )
+        raise RuntimeError("투자자 수급 데이터가 없습니다.")
 
     result = {
         "updated_at": now_korea().isoformat(
