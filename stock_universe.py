@@ -26,53 +26,25 @@ from config import (
 
 logger = logging.getLogger(__name__)
 
-KRX_BASE_URL = (
-    "https://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd"
+NAVER_BASE_URL = (
+    "https://m.stock.naver.com/api/stocks/marketValue"
 )
 
-KRX_HEADERS = {
+NAVER_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
+        "Chrome/131.0.0.0 Safari/537.36"
     ),
-    "Accept": "application/json, text/javascript, */*",
-    "Origin": "https://data.krx.co.kr",
-    "Referer": (
-        "https://data.krx.co.kr/contents/MDC/MDI/"
-        "mdiLoader/index.cmd?menuId=MDC0201020201"
-    ),
-    "Content-Type": "application/x-www-form-urlencoded",
+    "Accept": "application/json, text/plain, */*",
+    "Referer": "https://m.stock.naver.com/",
+    "Origin": "https://m.stock.naver.com",
 }
 
-KRX_PARAMS = {
-    "bld": "dbms/MDC/STAT/standard/MDCSTAT01901",
-    "locale": "ko_KR",
-    "mktId": "ALL",
-    "share": "1",
-    "csvxls_isNo": "false",
-}
+PAGE_SIZE = 50
+MAX_PAGES = 200
+REQUEST_INTERVAL = 0.2
 
-# 일반주식 유형
-COMMON_TYPES = {
-    "COMMON",
-    "일반주식",
-    "보통주",
-}
-
-# 제외할 유형
-EXCLUDED_TYPES = (
-    "ETF",
-    "ETN",
-    "ELW",
-    "우선주",
-    "신주인수권",
-    "수익증권",
-    "스팩",
-    "SPAC",
-)
-
-# 시장명 변환
 MARKET_MAPPING = {
     "KOSPI": "KOSPI",
     "STK": "KOSPI",
@@ -84,34 +56,18 @@ MARKET_MAPPING = {
     "코스닥시장": "KOSDAQ",
 }
 
+EXCLUDED_KEYWORDS = (
+    "ETF",
+    "ETN",
+    "ELW",
+    "스팩",
+    "SPAC",
+    "인버스",
+    "레버리지",
+)
 
-# ==========================================
-# 값 추출
-# ==========================================
-
-def get_value(row, keys):
-
-    for key in keys:
-
-        value = row.get(key)
-
-        if value is not None and str(value).strip():
-
-            return value
-
-    return None
-
-
-def normalize_text(value):
-
-    if value is None:
-        return ""
-
-    return re.sub(
-        r"\s+",
-        "",
-        str(value).strip().upper(),
-    )
+_session = requests.Session()
+_session.headers.update(NAVER_HEADERS)
 
 
 # ==========================================
@@ -123,7 +79,7 @@ def normalize_code(value):
     if value is None:
         return None
 
-    code = str(value).strip()
+    code = str(value).strip().upper()
 
     if re.fullmatch(r"\d+\.0", code):
         code = code[:-2]
@@ -137,6 +93,22 @@ def normalize_code(value):
         return None
 
     return code
+
+
+# ==========================================
+# 문자열 정규화
+# ==========================================
+
+def normalize_text(value):
+
+    if value is None:
+        return ""
+
+    return re.sub(
+        r"\s+",
+        "",
+        str(value).strip().upper(),
+    )
 
 
 # ==========================================
@@ -156,49 +128,49 @@ def normalize_market(value):
 
 def is_common_stock(stock_type, name):
 
-    stock_type = normalize_text(stock_type)
     name = normalize_text(name)
+    stock_type = normalize_text(stock_type)
 
-    # 명백한 제외 대상
-    for keyword in EXCLUDED_TYPES:
+    if not name:
+        return False
 
-        if normalize_text(keyword) in stock_type:
+    for keyword in EXCLUDED_KEYWORDS:
+
+        keyword = normalize_text(keyword)
+
+        if keyword in name:
             return False
 
-        if normalize_text(keyword) in name:
+        if keyword in stock_type:
             return False
 
-    # 우선주 추가 제외
+    # 우선주 제외
     if "우선주" in name:
         return False
 
-    if re.search(r"\d+우(B|C)?$", name):
+    # 삼성전자우, 현대차2우B 등 제외
+    if re.search(r"\d*우(?:B|C)?$", name):
         return False
 
-    if re.search(r"우(B|C)$", name):
+    if re.search(r"우(?:B|C)$", name):
         return False
 
-    # 일반주식 유형 확인
     if stock_type:
 
-        if stock_type in {
-            normalize_text(value)
-            for value in COMMON_TYPES
-        }:
-            return True
+        excluded_types = (
+            "ETF",
+            "ETN",
+            "ELW",
+            "우선주",
+            "스팩",
+            "SPAC",
+        )
 
-        # KRX의 증권구분이 주권으로 반환되는 경우
-        if stock_type == "주권":
-            return True
-
-        return False
-
-    # 유형이 비어 있으면 share=1 조건을 참고하되
-    # 명확한 제외 대상은 위에서 이미 제거한다.
-    logger.debug(
-        "증권 유형 미확인: %s",
-        name,
-    )
+        if any(
+            keyword in stock_type
+            for keyword in excluded_types
+        ):
+            return False
 
     return True
 
@@ -207,68 +179,52 @@ def is_common_stock(stock_type, name):
 # 종목 정규화
 # ==========================================
 
-def normalize_stock(row):
+def normalize_stock(row, market=None):
 
     if not isinstance(row, dict):
         return None
 
     code = normalize_code(
-        get_value(
-            row,
-            (
-                "code",
-                "종목코드",
-                "ISU_SRT_CD",
-                "isuSrtCd",
-                "shortCode",
-            ),
-        )
+        row.get("code")
+        or row.get("itemCode")
+        or row.get("stockCode")
+        or row.get("종목코드")
+        or row.get("ISU_SRT_CD")
     )
 
     name = str(
-        get_value(
-            row,
-            (
-                "name",
-                "종목명",
-                "ISU_ABBRV",
-                "isuAbbrv",
-                "ISU_NM",
-            ),
-        ) or ""
+        row.get("name")
+        or row.get("stockName")
+        or row.get("itemName")
+        or row.get("stockNameKor")
+        or row.get("종목명")
+        or ""
     ).strip()
 
-    market_value = get_value(
-        row,
-        (
-            "market",
-            "시장구분",
-            "MKT_NM",
-            "mktNm",
-            "MKT_TP_NM",
-        ),
+    market_value = (
+        market
+        or row.get("market")
+        or row.get("marketType")
+        or row.get("marketName")
+        or row.get("시장구분")
     )
 
-    market = normalize_market(
+    normalized_market = normalize_market(
         market_value
     )
 
-    stock_type = get_value(
-        row,
-        (
-            "stock_type",
-            "KIND_STKCERT_TP_NM",
-            "kindStkcertTpNm",
-            "종목구분",
-            "SECUGRP_NM",
-            "secugrpNm",
-        ),
+    stock_type = (
+        row.get("stock_type")
+        or row.get("stockType")
+        or row.get("securityType")
+        or row.get("종목구분")
+        or ""
     )
 
     if not code or not name:
         return None
 
-    if market not in MARKETS:
+    if normalized_market not in MARKETS:
         return None
 
     if not is_common_stock(
@@ -280,7 +236,7 @@ def normalize_stock(row):
     return {
         "code": code,
         "name": name,
-        "market": market,
+        "market": normalized_market,
         "stock_type": "COMMON",
     }
 
@@ -295,7 +251,13 @@ def deduplicate_stocks(rows):
 
     for row in rows:
 
-        stock = normalize_stock(row)
+        if not isinstance(row, dict):
+            continue
+
+        stock = normalize_stock(
+            row,
+            market=row.get("market"),
+        )
 
         if stock:
 
@@ -329,134 +291,34 @@ def market_summary(stocks):
 
 
 # ==========================================
-# KRX 응답 검사
+# 네이버 응답 파싱
 # ==========================================
 
-def extract_krx_rows(payload):
+def extract_naver_stocks(payload):
 
     if not isinstance(payload, dict):
 
         raise ValueError(
-            "KRX 응답 JSON 형식 오류"
+            "네이버 응답 JSON 형식 오류"
         )
 
-    rows = payload.get(
-        "OutBlock_1"
-    )
+    rows = payload.get("stocks")
 
-    if isinstance(rows, list):
-        return rows
+    if not isinstance(rows, list):
 
-    logger.error(
-        "KRX 응답 키: %s",
-        list(payload.keys()),
-    )
+        raise ValueError(
+            "네이버 응답에 stocks 배열이 없습니다. "
+            f"응답 키: {list(payload.keys())}"
+        )
 
-    raise ValueError(
-        "OutBlock_1 종목 목록을 찾을 수 없습니다."
-    )
+    return rows
 
 
 # ==========================================
-# KRX 전체 종목 요청
+# 네이버 시장별 종목 수집
 # ==========================================
 
-def fetch_krx_all():
-
-    last_error = None
-
-    for attempt in range(
-        REQUEST_RETRIES + 1
-    ):
-
-        try:
-
-            logger.info(
-                "KRX 전체 종목 요청 %s/%s",
-                attempt + 1,
-                REQUEST_RETRIES + 1,
-            )
-
-            response = requests.post(
-                KRX_BASE_URL,
-                headers=KRX_HEADERS,
-                data=KRX_PARAMS,
-                timeout=REQUEST_TIMEOUT,
-            )
-
-            # HTTP 오류 응답 내용도 기록
-            if response.status_code != 200:
-
-                logger.error(
-                    "KRX HTTP 오류: %s",
-                    response.status_code,
-                )
-
-                logger.error(
-                    "KRX 응답 내용: %s",
-                    response.text[:1500],
-                )
-
-                response.raise_for_status()
-
-            payload = response.json()
-
-            rows = extract_krx_rows(
-                payload
-            )
-
-            logger.info(
-                "KRX 전체 원본 종목 수: %s",
-                len(rows),
-            )
-
-            if rows:
-
-                logger.info(
-                    "KRX 응답 필드: %s",
-                    list(rows[0].keys()),
-                )
-
-                logger.info(
-                    "KRX 응답 샘플: %s",
-                    str(rows[0])[:1000],
-                )
-
-            return rows
-
-        except Exception as error:
-
-            last_error = error
-
-            logger.exception(
-                "KRX 전체 종목 요청 실패"
-            )
-
-            # HTTP 400은 파라미터 오류일 가능성이 높으므로
-            # 동일 요청을 반복하지 않는다.
-            if (
-                isinstance(error, requests.HTTPError)
-                and error.response is not None
-                and error.response.status_code == 400
-            ):
-                break
-
-            if attempt < REQUEST_RETRIES:
-
-                time.sleep(
-                    min(2 ** attempt, 10)
-                )
-
-    raise RuntimeError(
-        f"KRX 전체 종목 요청 최종 실패: {last_error}"
-    )
-
-
-# ==========================================
-# 시장별 종목 수집
-# ==========================================
-
-def fetch_krx_market(market):
+def fetch_naver_market(market):
 
     if market not in MARKETS:
 
@@ -464,31 +326,131 @@ def fetch_krx_market(market):
             f"지원하지 않는 시장: {market}"
         )
 
-    rows = fetch_krx_all()
+    all_stocks = {}
 
-    result = []
+    last_error = None
 
-    for row in rows:
+    logger.info(
+        "%s 네이버 종목 수집 시작",
+        market,
+    )
 
-        if not isinstance(row, dict):
-            continue
+    for page in range(1, MAX_PAGES + 1):
 
-        stock = normalize_stock(row)
+        rows = None
 
-        if stock and stock["market"] == market:
+        for attempt in range(REQUEST_RETRIES + 1):
 
-            result.append(stock)
+            try:
 
-    result = deduplicate_stocks(
-        result
+                response = _session.get(
+                    f"{NAVER_BASE_URL}/{market}",
+                    params={
+                        "page": page,
+                        "pageSize": PAGE_SIZE,
+                    },
+                    timeout=REQUEST_TIMEOUT,
+                )
+
+                response.raise_for_status()
+
+                payload = response.json()
+
+                rows = extract_naver_stocks(
+                    payload
+                )
+
+                break
+
+            except Exception as error:
+
+                last_error = error
+
+                logger.warning(
+                    "%s 요청 실패 | 페이지 %s | 시도 %s/%s | %s",
+                    market,
+                    page,
+                    attempt + 1,
+                    REQUEST_RETRIES + 1,
+                    error,
+                )
+
+                if attempt < REQUEST_RETRIES:
+
+                    time.sleep(
+                        min(2 ** attempt, 10)
+                    )
+
+        if rows is None:
+
+            raise RuntimeError(
+                f"{market} {page}페이지 최종 실패: "
+                f"{last_error}"
+            )
+
+        if not rows:
+
+            logger.info(
+                "%s 마지막 페이지: %s",
+                market,
+                page,
+            )
+
+            break
+
+        accepted = 0
+
+        for row in rows:
+
+            stock = normalize_stock(
+                row,
+                market=market,
+            )
+
+            if stock:
+
+                all_stocks[stock["code"]] = stock
+
+                accepted += 1
+
+        logger.info(
+            "%s 페이지 %s | 원본 %s개 | 유효 %s개 | 누적 %s개",
+            market,
+            page,
+            len(rows),
+            accepted,
+            len(all_stocks),
+        )
+
+        if len(rows) < PAGE_SIZE:
+            break
+
+        time.sleep(
+            REQUEST_INTERVAL
+        )
+
+    else:
+
+        raise RuntimeError(
+            f"{market} 최대 페이지 초과: {MAX_PAGES}"
+        )
+
+    result = sorted(
+        all_stocks.values(),
+        key=lambda item: item["code"],
     )
 
     if not result:
 
         raise RuntimeError(
-            f"{market} 종목 데이터가 없습니다. "
-            "KRX 응답 필드와 시장명을 확인하세요."
+            f"{market} 네이버 종목 데이터가 없습니다."
         )
+
+    logger.info(
+        "%s 수집 완료: %s개",
+        market,
+        len(result),
+    )
 
     return result
 
@@ -499,46 +461,21 @@ def fetch_krx_market(market):
 
 def fetch_stock_universe():
 
-    # KRX 전체 시장을 한 번만 요청
-    rows = fetch_krx_all()
+    logger.info(
+        "네이버 금융 전체 종목 수집 시작"
+    )
 
     all_stocks = []
 
-    rejected_count = 0
+    for market in MARKETS:
 
-    unknown_market_count = 0
-
-    for row in rows:
-
-        if not isinstance(row, dict):
-
-            rejected_count += 1
-            continue
-
-        market_value = get_value(
-            row,
-            (
-                "MKT_NM",
-                "mktNm",
-                "MKT_TP_NM",
-                "market",
-                "시장구분",
-            ),
+        stocks = fetch_naver_market(
+            market
         )
 
-        if normalize_market(market_value) is None:
-
-            unknown_market_count += 1
-
-        stock = normalize_stock(row)
-
-        if stock:
-
-            all_stocks.append(stock)
-
-        else:
-
-            rejected_count += 1
+        all_stocks.extend(
+            stocks
+        )
 
     stocks = deduplicate_stocks(
         all_stocks
@@ -559,16 +496,6 @@ def fetch_stock_universe():
     )
 
     logger.info(
-        "제외 종목: %s개",
-        rejected_count,
-    )
-
-    logger.info(
-        "시장 구분 불명: %s개",
-        unknown_market_count,
-    )
-
-    logger.info(
         "전체 일반주식: %s개",
         len(stocks),
     )
@@ -578,8 +505,7 @@ def fetch_stock_universe():
         if summary.get(market, 0) == 0:
 
             raise RuntimeError(
-                f"{market} 종목이 없습니다. "
-                "KRX 시장명 필드를 확인하세요."
+                f"{market} 종목 목록이 비어 있습니다."
             )
 
     if len(stocks) < MIN_EXPECTED_STOCKS:
@@ -594,7 +520,7 @@ def fetch_stock_universe():
 
 
 # ==========================================
-# JSON 저장
+# JSON 원자적 저장
 # ==========================================
 
 def save_stock_universe(stocks):
@@ -632,6 +558,7 @@ def save_stock_universe(stocks):
         ).isoformat(),
         "total_count": len(stocks),
         "markets": summary,
+        "source": "NAVER",
         "stocks": stocks,
     }
 
@@ -719,6 +646,18 @@ def _load_stock_cache():
             "유효한 종목이 없습니다."
         )
 
+    summary = market_summary(
+        stocks
+    )
+
+    for market in MARKETS:
+
+        if summary.get(market, 0) == 0:
+
+            raise ValueError(
+                f"{market} 종목 데이터가 없습니다."
+            )
+
     return tuple(
         dict(stock)
         for stock in stocks
@@ -744,7 +683,7 @@ def get_stock_universe():
 
 
 # ==========================================
-# 시장별 필터
+# 시장별 종목 필터
 # ==========================================
 
 def get_market_stocks(stocks, market):
@@ -771,9 +710,10 @@ def get_market_stocks(stocks, market):
 def update_stock_universe():
 
     logger.info(
-        "KRX 종목 목록 갱신 시작"
+        "네이버 금융 종목 목록 갱신 시작"
     )
 
+    # 전체 수집 성공 후에만 기존 파일 교체
     stocks = fetch_stock_universe()
 
     payload = save_stock_universe(
@@ -791,6 +731,15 @@ def update_stock_universe():
     )
 
     return payload
+
+
+# ==========================================
+# 세션 종료
+# ==========================================
+
+def close_stock_session():
+
+    _session.close()
 
 
 # ==========================================
@@ -812,7 +761,12 @@ if __name__ == "__main__":
 
         payload = update_stock_universe()
 
-        print("\n========== 수집 결과 ==========")
+        print("\n========== 종목 수집 결과 ==========")
+
+        print(
+            "출처:",
+            payload["source"],
+        )
 
         print(
             "전체:",
@@ -834,7 +788,7 @@ if __name__ == "__main__":
             payload["updated_at"],
         )
 
-        print("==============================")
+        print("====================================")
 
     except Exception:
 
@@ -843,3 +797,7 @@ if __name__ == "__main__":
         )
 
         raise
+
+    finally:
+
+        close_stock_session()
