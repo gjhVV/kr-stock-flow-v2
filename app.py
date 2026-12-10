@@ -95,7 +95,7 @@ div[data-baseweb="radio"] input:checked + div {
     border-color: #1769e0 !important;
 }
 
-/* 버튼 흰색 계열 고정 및 선택(primary) 강조 */
+/* 일반 버튼 흰색 계열 고정 및 선택(primary) 강조 */
 .stButton > button {
     background-color: #ffffff !important;
     color: #1e293b !important;
@@ -114,6 +114,34 @@ div[data-baseweb="radio"] input:checked + div {
     background-color: #edf4ff !important;
     color: #1769e0 !important;
     border: 1.5px solid #1769e0 !important;
+}
+
+/* 요약 카드 버튼 (작은 라벨 + 큰 숫자 2줄 스타일) */
+div[data-testid="stColumn"]:has(button[key*="btn_card_"]) button,
+.summary-row .stButton > button {
+    min-height: 76px !important;
+    padding: 12px 16px !important;
+    border-radius: 10px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    justify-content: center !important;
+    text-align: left !important;
+    line-height: 1.35 !important;
+}
+.summary-row .stButton > button p {
+    white-space: pre-line !important;
+    text-align: left !important;
+    width: 100% !important;
+    font-size: 22px !important;
+    font-weight: 800 !important;
+    font-variant-numeric: tabular-nums !important;
+    margin: 0 !important;
+}
+.summary-row .stButton > button p::first-line {
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    color: #8490a2 !important;
 }
 
 div[data-testid="stRadio"] label,
@@ -643,7 +671,7 @@ if not selected_investors:
     st.stop()
 
 # ==========================================
-# 중복 순매수 조건 버튼 (선택 매수자 해당 / 2개 이상 / 3개 모두)
+# 요약 카드 버튼 (작은 라벨 + 큰 숫자만 깔끔하게 표시)
 # ==========================================
 
 base_filtered = [
@@ -675,13 +703,14 @@ elif len(selected_investors) == 2:
     lbl0 = "선택 2개 모두"
     primary_total = sum(1 for item in evaluated if item["all_selected_ok"])
 else:
-    lbl0 = "선택 매수자 해당"
+    lbl0 = "전체 종목"
     primary_total = sum(1 for item in evaluated if item["matched_count"] >= 1)
 
+st.markdown('<div class="summary-row">', unsafe_allow_html=True)
 c1, c2, c3 = st.columns(3)
 with c1:
     if st.button(
-        f"{lbl0} ({primary_total:,}개)",
+        f"{lbl0}\n{primary_total:,}",
         key="btn_card_0",
         type="primary" if st.session_state.match_count == 0 else "secondary",
         use_container_width=True,
@@ -690,7 +719,7 @@ with c1:
         st.rerun()
 with c2:
     if st.button(
-        f"2개 이상 순매수 ({double_total:,}개)",
+        f"2개 이상 순매수\n{double_total:,}",
         key="btn_card_2",
         type="primary" if st.session_state.match_count == 2 else "secondary",
         use_container_width=True,
@@ -699,13 +728,14 @@ with c2:
         st.rerun()
 with c3:
     if st.button(
-        f"3개 모두 순매수 ({triple_total:,}개)",
+        f"3개 모두 순매수\n{triple_total:,}",
         key="btn_card_3",
         type="primary" if st.session_state.match_count == 3 else "secondary",
         use_container_width=True,
     ):
         st.session_state.match_count = 3
         st.rerun()
+st.markdown("</div>", unsafe_allow_html=True)
 
 active_rows = []
 for item in evaluated:
