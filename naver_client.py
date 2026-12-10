@@ -94,7 +94,7 @@ def _extract_trend_list(data: dict) -> list:
         if isinstance(val, list):
             return val
 
-    raise ValueError(f"dealTrendInfos 누락 (keys={list(data.keys())[:8]})")
+    raise ValueError(f"dealTrendInfos 누락: {list(data.keys())[:8]}")
 
 
 def get_investor_data(code, delay: float | None = 0.0):
