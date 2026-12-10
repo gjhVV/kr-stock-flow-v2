@@ -13,7 +13,6 @@ from config import (
     MARKETS,
     PRICE_HISTORY_FILE,
     RANKING_FILE,
-    STOCK_LIST_FILE,
 )
 
 
@@ -28,17 +27,85 @@ st.set_page_config(
 st.markdown(
     """
 <style>
-.stApp {
-    background: #f3f6fa;
-    color: #1e293b;
+:root {
+    color-scheme: light;
+}
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+    background-color: #f3f6fa !important;
+    color: #1e293b !important;
 }
 .block-container {
-    max-width: 680px;
+    max-width: 720px;
     padding: 0.75rem 0.75rem 3rem;
 }
 header[data-testid="stHeader"] {
-    background: transparent;
+    background: transparent !important;
 }
+
+/* 다크모드에서도 모든 입력창·버튼·선택박스를 밝은 흰색 계열로 강제 고정 */
+div[data-testid="stTextInput"] input {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 10px !important;
+    min-height: 42px !important;
+    -webkit-text-fill-color: #0f172a !important;
+}
+div[data-testid="stTextInput"] input::placeholder {
+    color: #94a3b8 !important;
+    -webkit-text-fill-color: #94a3b8 !important;
+}
+
+div[data-baseweb="select"] > div {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 10px !important;
+    min-height: 42px !important;
+}
+div[data-baseweb="select"] span, div[data-baseweb="select"] div {
+    color: #0f172a !important;
+}
+ul[data-baseweb="menu"] {
+    background-color: #ffffff !important;
+}
+ul[data-baseweb="menu"] li {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+}
+
+.stButton > button {
+    background-color: #ffffff !important;
+    color: #1e293b !important;
+    border: 1px solid #cbd5e1 !important;
+    min-height: 42px !important;
+    border-radius: 10px !important;
+    font-weight: 700 !important;
+    font-size: 13px !important;
+}
+.stButton > button:hover, .stButton > button:focus {
+    background-color: #eff6ff !important;
+    color: #1769e0 !important;
+    border-color: #1769e0 !important;
+}
+.stButton > button[kind="primary"] {
+    background-color: #edf4ff !important;
+    color: #1769e0 !important;
+    border: 1.5px solid #1769e0 !important;
+}
+
+div[data-testid="stCheckbox"] label,
+div[data-testid="stRadio"] label,
+div[data-testid="stToggle"] label {
+    color: #1e293b !important;
+    font-weight: 700 !important;
+}
+div[data-testid="stRadio"] label p,
+div[data-testid="stCheckbox"] label p,
+div[data-testid="stToggle"] label p {
+    color: #1e293b !important;
+}
+
 .m-header {
     background: #ffffff;
     border: 1px solid #e2e8f0;
@@ -51,22 +118,13 @@ header[data-testid="stHeader"] {
     font-size: 20px;
     font-weight: 800;
     letter-spacing: -0.5px;
+    color: #0f172a;
     margin: 0;
 }
 .m-sub {
     font-size: 11px;
     color: #64748b;
     margin-top: 4px;
-}
-.stButton > button {
-    min-height: 42px;
-    border-radius: 10px;
-    font-weight: 700;
-    font-size: 13px;
-}
-div[data-testid="stCheckbox"] label {
-    padding: 4px 0;
-    font-weight: 700;
 }
 .stock-card {
     background: #ffffff;
@@ -114,6 +172,7 @@ div[data-testid="stCheckbox"] label {
 .card-price {
     font-size: 21px;
     font-weight: 800;
+    color: #0f172a;
     font-variant-numeric: tabular-nums;
 }
 .pos-val {
@@ -188,7 +247,7 @@ div[data-testid="stCheckbox"] label {
 }
 @media (min-width: 900px) {
     .block-container {
-        max-width: 1100px;
+        max-width: 1150px;
     }
 }
 </style>
@@ -624,7 +683,7 @@ if "display_limit" not in st.session_state:
     st.session_state.display_limit = 30
 
 # ==========================================
-# 모바일 최적화 상단 컨트롤
+# 상단 검색 및 필터 컨트롤
 # ==========================================
 
 s_col1, s_col2 = st.columns([3.5, 1])
@@ -639,7 +698,6 @@ with s_col2:
         st.cache_data.clear()
         st.rerun()
 
-# 매수자 선택 (1개 / 2개 / 3개 자유 선택)
 inv_cols = st.columns(3)
 selected_investors = []
 for idx, inv in enumerate(INVESTORS):
@@ -656,7 +714,6 @@ if not selected_investors:
     st.info("매수자를 1개 이상 선택하세요.")
     st.stop()
 
-# 시장 탭
 market_choice = st.radio(
     "시장",
     ["전체"] + list(MARKETS),
@@ -705,17 +762,35 @@ else:
 
 c1, c2, c3 = st.columns(3)
 with c1:
-    if st.button(f"{lbl0}\n{primary_total:,}개", key="m_card_0", use_container_width=True):
+    if st.button(
+        f"{lbl0} ({primary_total:,}개)",
+        key="m_card_0",
+        type="primary" if st.session_state.match_count == 0 else "secondary",
+        use_container_width=True,
+    ):
         st.session_state.match_count = 0
         st.session_state.display_limit = 30
+        st.rerun()
 with c2:
-    if st.button(f"{prefix}2개 이상\n{double_total:,}개", key="m_card_2", use_container_width=True):
+    if st.button(
+        f"{prefix}2개 이상 ({double_total:,}개)",
+        key="m_card_2",
+        type="primary" if st.session_state.match_count == 2 else "secondary",
+        use_container_width=True,
+    ):
         st.session_state.match_count = 2
         st.session_state.display_limit = 30
+        st.rerun()
 with c3:
-    if st.button(f"{prefix}3개 모두\n{triple_total:,}개", key="m_card_3", use_container_width=True):
+    if st.button(
+        f"{prefix}3개 모두 ({triple_total:,}개)",
+        key="m_card_3",
+        type="primary" if st.session_state.match_count == 3 else "secondary",
+        use_container_width=True,
+    ):
         st.session_state.match_count = 3
         st.session_state.display_limit = 30
+        st.rerun()
 
 active_rows = []
 for item in evaluated:
@@ -764,7 +839,10 @@ for item in evaluated:
         }
     )
 
-# 정렬 바
+# ==========================================
+# 정렬 바 (행 순서 + 보기 방식)
+# ==========================================
+
 sort_options = {
     "net_amount": "순매수 금액순",
     "net_quantity": "순매수 수량순",
@@ -772,6 +850,8 @@ sort_options = {
     "change_rate": "등락률순",
     "close": "현재가순",
     "name": "종목명순",
+    "matched_count": "매수자 수순",
+    "last_date": "거래일순",
 }
 sc1, sc2, sc3 = st.columns([2.2, 1, 1.3])
 with sc1:
@@ -803,10 +883,10 @@ active_rows.sort(
     reverse=st.session_state.sort_desc,
 )
 
-st.caption(f"조건 일치 종목: **{len(active_rows):,}개**")
+st.caption(f"조건 일치 종목: **{len(active_rows):,}개** (표 보기에서는 열 헤더를 터치해 각 열별 정렬 가능)")
 
 # ==========================================
-# 결과 렌더링 (기본 모바일 카드 / 선택 시 표)
+# 결과 렌더링 (기본 모바일 카드 / 선택 시 열·행 정렬 표)
 # ==========================================
 
 if not active_rows:
@@ -867,16 +947,35 @@ else:
         [
             {
                 "순위": idx,
-                "종목명": f"{r['name']} ({r['code']})",
+                "종목명": r["name"],
+                "코드": r["code"],
                 "시장": r["market"],
-                "현재가": fmt_money(r["close"]) if r["close"] > 0 else "-",
-                "등락률": fmt_rate(r["change_rate"]),
-                "매수자": ", ".join(f"{inv}({r['stock_obj']['streaks'].get(inv, 0)}일)" for inv in r["matched"]),
-                "순매수 수량": fmt_qty(r["net_quantity"]),
-                "순매수 금액": fmt_money(r["net_amount"]),
+                "현재가": round(float(r["close"])) if r["close"] > 0 else 0,
+                "등락률(%)": round(float(r["change_rate"]), 2),
+                "최대연속일": int(r["max_streak"]),
+                "충족매수자": ", ".join(
+                    f"{inv}({r['stock_obj']['streaks'].get(inv, 0)}일)" for inv in r["matched"]
+                ),
+                "순매수수량": round(float(r["net_quantity"])),
+                "순매수금액": round(float(r["net_amount"])),
                 "거래일": r["last_date"],
+                "네이버증권": f"https://m.stock.naver.com/domestic/stock/{r['code']}/total?domesticStockExchange=KRX",
             }
             for idx, r in enumerate(active_rows, start=1)
         ]
     )
-    st.dataframe(table_df, use_container_width=True, hide_index=True)
+    st.dataframe(
+        table_df,
+        use_container_width=True,
+        hide_index=True,
+        height=600,
+        column_config={
+            "순위": st.column_config.NumberColumn(format="%d"),
+            "현재가": st.column_config.NumberColumn(format="%d원"),
+            "등락률(%)": st.column_config.NumberColumn(format="%.2f%%"),
+            "최대연속일": st.column_config.NumberColumn(format="%d일"),
+            "순매수수량": st.column_config.NumberColumn(format="%d"),
+            "순매수금액": st.column_config.NumberColumn(format="%d원"),
+            "네이버증권": st.column_config.LinkColumn(display_text="열기"),
+        },
+    )
