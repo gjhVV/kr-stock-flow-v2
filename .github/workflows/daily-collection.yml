@@ -44,7 +44,7 @@ jobs:
       - name: Collect stock data (shard ${{ matrix.shard }})
         run: |
           python -u -m py_compile collector.py naver_client.py config.py
-          python -u collector.py --shard ${{ matrix.shard }} --total-shards${{ matrix.total_shards }}
+          python -u collector.py --shard ${{ matrix.shard }} --total-shards ${{ matrix.total_shards }}
 
       - name: Package shard output
         run: |
@@ -162,4 +162,25 @@ jobs:
                       "total_count": len(prices_map),
                       "stocks": prices_map,
                   },
-                  ensure_ascii=False
+                  ensure_ascii=False,
+                  separators=(",", ":"),
+              ),
+              encoding="utf-8",
+          )
+          print(f"Merged ranking rows: {len(ranking_rows)}, prices: {len(prices_map)}")
+          EOF
+          python -u data_validator.py
+
+      - name: Commit collected data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add data/
+
+          if git diff --cached --quiet; then
+            echo "No data changes."
+          else
+            git commit -m "Update daily stock data [skip ci]"
+            git push
+          fi
