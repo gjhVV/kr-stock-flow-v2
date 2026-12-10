@@ -123,8 +123,8 @@ div[data-baseweb="radio"] input:checked + div {
     border: 1.5px solid #1769e0 !important;
 }
 
-/* 모바일(폴더폰 접힘 등 768px 이하)에서도 가로 버튼 줄바꿈 방지 */
-@media (max-width: 768px) {
+/* 좁은 화면에서도 가로 3열 버튼 줄바꿈 방지 */
+@media (max-width: 600px) {
     div[data-testid="stHorizontalBlock"] {
         flex-wrap: nowrap !important;
         gap: 6px !important;
@@ -799,7 +799,7 @@ for item in three_day_qualified:
     )
 
 # ==========================================
-# 정렬 바 (표시 방식 선택 버튼 제거 -> 화면 폭 기준 자동 전환)
+# 정렬 바 (표시 방식 선택 버튼 없음 -> 화면 폭 기준 자동 전환)
 # ==========================================
 
 sort_options = {
@@ -846,10 +846,10 @@ active_rows.sort(
 limit_map = {"100개": 100, "300개": 300, "500개": 500, "전체": len(active_rows)}
 visible_rows = active_rows[: limit_map[row_limit_label]]
 
-st.caption(f"3일 연속 순매수 일치 종목: **{len(active_rows):,}개** (큰 화면: 표 · 접은/작은 화면: 카드 자동 전환)")
+st.caption(f"3일 연속 순매수 일치 종목: **{len(active_rows):,}개** (펼친 큰 화면: 표 · 접은 작은 화면: 카드 자동 전환)")
 
 # ==========================================
-# 화면 폭 자동 전환 (큰 화면: 데스크탑 표 / 좁은 화면: 모바일 카드)
+# 화면 폭 자동 전환 (펼친 큰 화면: 데스크탑 표 / 접은 작은 화면: 모바일 카드)
 # ==========================================
 
 if not visible_rows:
@@ -932,7 +932,7 @@ else:
                 <div class="stock-card-info">
                     <div class="info-item"><small>3일연속 매수자</small><strong>{badges_html}</strong></div>
                     <div class="info-item"><small>순매수 수량</small><strong class="positive" title="{exact_qty_title}">{qty_text}</strong></div>
-                    <div class="info-item"><small>순매수 금액</small><strong class="positive" title="{exact_amt_title}">{amt_text}</strong></div>
+                    <div class="info-item"><small>순매수 금액</small><strong class="positive" title="{exact_qty_title}">{amt_text}</strong></div>
                     <div class="info-item"><small>최근 거래일</small><strong>{date_esc}</strong></div>
                 </div>
                 <div class="stock-card-bottom">
@@ -968,16 +968,6 @@ body {{
 }}
 .mobile-stocks {{
     display: none;
-}}
-
-/* 폴더폰 접힘 등 좁은 화면(<= 768px): 모바일 카드 표시, 데스크탑 표 숨김 */
-@media (max-width: 768px) {{
-    .table-wrap {{
-        display: none;
-    }}
-    .mobile-stocks {{
-        display: block;
-    }}
 }}
 
 table {{
@@ -1170,7 +1160,7 @@ tbody tr:hover td {{ background: #f5f9ff; }}
 </style>
 </head>
 <body>
-<div class="table-wrap">
+<div class="table-wrap" id="desktopWrap">
     <table id="htsTable">
         <thead>
             <tr>
@@ -1191,11 +1181,40 @@ tbody tr:hover td {{ background: #f5f9ff; }}
         </tbody>
     </table>
 </div>
-<div class="mobile-stocks">
+<div class="mobile-stocks" id="mobileWrap">
     {''.join(mobile_cards_html)}
 </div>
 <script>
 (function() {{
+    const desktopWrap = document.getElementById("desktopWrap");
+    const mobileWrap = document.getElementById("mobileWrap");
+
+    function getViewportWidth() {{
+        try {{
+            if (window.parent && window.parent.innerWidth) {{
+                return window.parent.innerWidth;
+            }}
+        }} catch (e) {{}}
+        return window.innerWidth || document.documentElement.clientWidth || 0;
+    }}
+
+    // 폴더폰 펼침(큰 화면 >= 600px): 표 / 접힘(작은 화면 < 600px): 카드
+    // 펼쳤는데도 카드로 보이면 아래 600 값을 500 등으로 낮춰보세요.
+    function applyResponsiveLayout() {{
+        const w = getViewportWidth();
+        const isMobile = w > 0 && w < 600;
+        if (desktopWrap) desktopWrap.style.display = isMobile ? "none" : "block";
+        if (mobileWrap) mobileWrap.style.display = isMobile ? "block" : "none";
+    }}
+
+    applyResponsiveLayout();
+    window.addEventListener("resize", applyResponsiveLayout);
+    try {{
+        if (window.parent) {{
+            window.parent.addEventListener("resize", applyResponsiveLayout);
+        }}
+    }} catch (e) {{}}
+
     const tbody = document.getElementById("htsTbody");
     if (!tbody) return;
     const headers = document.querySelectorAll("#htsTable thead th[data-col]");
