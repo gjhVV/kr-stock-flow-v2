@@ -62,6 +62,7 @@ jobs:
 
   merge_and_commit:
     needs: collect
+    if: success()
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -96,12 +97,13 @@ jobs:
           import json
           from pathlib import Path
           from datetime import datetime
-          from config import KST, RANKING_FILE, PRICE_HISTORY_FILE
+          from config import KST, STOCK_LIST_FILE, RANKING_FILE, PRICE_HISTORY_FILE
 
           shards_dir = Path("shards_tmp")
           ranking_rows = []
           seen_keys = set()
           prices_map = {}
+          stock_list_data = None
 
           old_ranking = json.loads(RANKING_FILE.read_text(encoding="utf-8")) if RANKING_FILE.exists() else {}
           old_prices = json.loads(PRICE_HISTORY_FILE.read_text(encoding="utf-8")) if PRICE_HISTORY_FILE.exists() else {}
@@ -121,7 +123,10 @@ jobs:
               except Exception as error:
                   print(f"Skip {p}: {error}")
                   continue
-              if "ranking" in p.name and isinstance(payload.get("stocks"), list):
+
+              if p.name == "stock_list.json" and stock_list_data is None:
+                  stock_list_data = payload
+              elif "ranking" in p.name and isinstance(payload.get("stocks"), list):
                   for row in payload["stocks"]:
                       key = (row.get("code"), row.get("investor"), row.get("date"))
                       if key not in seen_keys:
@@ -131,7 +136,13 @@ jobs:
                   prices_map.update(payload["stocks"])
 
           updated_at = datetime.now(KST).isoformat()
-          RANKING_FILE.parent.mkdir(parents=True, exist_ok=True)
+          STOCK_LIST_FILE.parent.mkdir(parents=True, exist_ok=True)
+          if stock_list_data is not None:
+              STOCK_LIST_FILE.write_text(
+                  json.dumps(stock_list_data, ensure_ascii=False, separators=(",", ":")),
+                  encoding="utf-8",
+              )
+
           RANKING_FILE.write_text(
               json.dumps(
                   {
