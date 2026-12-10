@@ -1,9 +1,11 @@
-name: Daily Stock Collection
+name: Daily Stock Flow Collection
 
 on:
   schedule:
-    - cron: "30 7 * * 1-5"
-
+    # 1차: 한국 시간 16:20 (UTC 07:20) — 정규장 종료 후 초기 수급·종가 수집
+    - cron: "20 7 * * 1-5"
+    # 2차: 한국 시간 18:10 (UTC 09:10) — 지연 반영 종목 보완 및 최종 마감 수집
+    - cron: "10 9 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -14,183 +16,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  collect:
+  collect-and-update:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
-        total_shards: [4]
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
-      - name: Setup Python
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-          cache: pip
+          python-version: "3.11"
+          cache: "pip"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Collect stock data (shard ${{ matrix.shard }})
+      - name: Run stock flow collector
         run: |
-          set -e
-          python -u -m py_compile collector.py naver_client.py config.py data_validator.py
-          python -u collector.py --shard ${{ matrix.shard }} --total-shards ${{ matrix.total_shards }}
+          python collector.py
 
-      - name: Package shard output
+      - name: Validate collected data
         run: |
-          set -e
-          mkdir -p shard_out
-          cp -f data/*.json shard_out/
-          ls -lh shard_out/
+          if [ -f data_validator.py ]; then
+            python data_validator.py
+          fi
 
-      - name: Upload shard artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: stock-shard-${{ matrix.shard }}
-          path: shard_out/*.json
-
-  merge_and_commit:
-    needs: collect
-    if: ${{ needs.collect.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Download all shards
-        uses: actions/download-artifact@v4
-        with:
-          pattern: stock-shard-*
-          path: shards_tmp/
-          merge-multiple: true
-
-      - name: Merge shard outputs & validate
-        run: |
-          set -e
-          ls -lh shards_tmp/
-          python -u - <<'EOF'
-          import json
-          from pathlib import Path
-          from config import STOCK_LIST_FILE, RANKING_FILE, PRICE_HISTORY_FILE
-          from utils import now_korea
-
-          def safe_load_json(path: Path) -> dict:
-              if not path.exists():
-                  return {}
-              try:
-                  data = json.loads(path.read_text(encoding="utf-8"))
-                  return data if isinstance(data, dict) else {}
-              except Exception as err:
-                  print(f"Warning: skip corrupted {path}: {err}")
-                  return {}
-
-          shards_dir = Path("shards_tmp")
-          ranking_map = {}
-          prices_map = {}
-          stock_list_data = None
-
-          old_ranking = safe_load_json(RANKING_FILE)
-          for row in (old_ranking.get("rows") or old_ranking.get("stocks") or []):
-              if isinstance(row, dict) and row.get("code") and row.get("investor") and row.get("date"):
-                  ranking_map[(row["code"], row["investor"], row["date"])] = row
-
-          old_prices = safe_load_json(PRICE_HISTORY_FILE)
-          if isinstance(old_prices.get("stocks"), dict):
-              prices_map.update(old_prices["stocks"])
-
-          for p in sorted(shards_dir.rglob("*.json")):
-              payload = safe_load_json(p)
-              if not payload:
-                  continue
-              if p.name == "stock_list.json" and stock_list_data is None:
-                  stock_list_data = payload
-              elif "ranking" in p.name:
-                  incoming = payload.get("rows") if isinstance(payload.get("rows"), list) else payload.get("stocks")
-                  if isinstance(incoming, list):
-                      for row in incoming:
-                          if isinstance(row, dict) and row.get("code") and row.get("investor") and row.get("date"):
-                              ranking_map[(row["code"], row["investor"], row["date"])] = row
-              elif "price" in p.name and isinstance(payload.get("stocks"), dict):
-                  prices_map.update(payload["stocks"])
-
-          merged_rows = [ranking_map[k] for k in sorted(ranking_map)]
-          updated_at = now_korea().isoformat(timespec="seconds")
-
-          if stock_list_data is not None:
-              STOCK_LIST_FILE.parent.mkdir(parents=True, exist_ok=True)
-              STOCK_LIST_FILE.write_text(
-                  json.dumps(stock_list_data, ensure_ascii=False, separators=(",", ":")),
-                  encoding="utf-8",
-              )
-
-          RANKING_FILE.parent.mkdir(parents=True, exist_ok=True)
-          RANKING_FILE.write_text(
-              json.dumps(
-                  {
-                      "updated_at": updated_at,
-                      "total_count": len(prices_map),
-                      "rows": merged_rows,
-                      "stocks": merged_rows,
-                  },
-                  ensure_ascii=False,
-                  separators=(",", ":"),
-              ),
-              encoding="utf-8",
-          )
-
-          PRICE_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
-          PRICE_HISTORY_FILE.write_text(
-              json.dumps(
-                  {
-                      "updated_at": updated_at,
-                      "total_count": len(prices_map),
-                      "stocks": prices_map,
-                  },
-                  ensure_ascii=False,
-                  separators=(",", ":"),
-              ),
-              encoding="utf-8",
-          )
-          print(f"Merged rows: {len(merged_rows)}, prices: {len(prices_map)}")
-          EOF
-          python -u data_validator.py
-
-      - name: Commit collected data
+      - name: Commit and push updated data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add data/stock_list.json data/ranking.json data/price_history.json
-
-          if git diff --cached --quiet; then
-            echo "No data changes."
-          else
-            git commit -m "Update daily stock data [skip ci]"
-            git push
+          git add data/
+          if git diff --staged --quiet; then
+            echo "변경된 데이터가 없습니다."
+            exit 0
           fi
+          git commit -m "chore: update stock flow data ($(TZ=Asia/Seoul date +'%Y-%m-%d %H:%M KST'))"
+          git pull --rebase origin main
+          git push
