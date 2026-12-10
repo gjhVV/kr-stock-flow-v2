@@ -407,6 +407,38 @@ def build_mini_svg(history):
     )
 
 
+def _expand_ranking_row(row: dict, price_map: dict) -> dict | None:
+    if not isinstance(row, dict):
+        return None
+    code = normalize_code(row.get("code") or row.get("c"))
+    investor = str(row.get("investor") or row.get("i") or "").strip()
+    if not code or investor not in INVESTORS:
+        return None
+
+    date_val = str(row.get("date") or row.get("d") or "")[:10]
+    qty_val = to_number(row.get("net_quantity") if "net_quantity" in row else row.get("q"))
+    amt_val = to_number(row.get("net_amount") if "net_amount" in row else row.get("a"))
+
+    p_info = price_map.get(code, {})
+    market = str(row.get("market") or p_info.get("market") or "").strip().upper()
+    name = str(row.get("name") or p_info.get("name") or code).strip()
+
+    return {
+        "code": code,
+        "name": name,
+        "market": market,
+        "investor": investor,
+        "net_quantity": qty_val,
+        "net_amount": amt_val,
+        "date": date_val,
+        "close": row.get("close"),
+        "change": row.get("change"),
+        "change_rate": row.get("change_rate"),
+        "rank": row.get("rank"),
+        "price_history": row.get("price_history"),
+    }
+
+
 @st.cache_data(ttl=60, show_spinner=False)
 def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
     ranking_raw = load_json_file(RANKING_FILE)
@@ -469,15 +501,13 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
                     }
 
     grouped = {}
-    for row in ranking_rows:
-        if not isinstance(row, dict):
+    for raw_row in ranking_rows:
+        row = _expand_ranking_row(raw_row, price_map)
+        if not row:
             continue
-        investor = str(row.get("investor") or "").strip()
-        if investor not in INVESTORS:
-            continue
-
-        code = normalize_code(row.get("code"))
-        market = str(row.get("market") or "").strip().upper()
+        investor = row["investor"]
+        code = row["code"]
+        market = row["market"]
         if not code or market not in MARKETS:
             continue
 
@@ -505,7 +535,7 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
 
             grouped[key] = {
                 "code": code,
-                "name": str(row.get("name") or p_info.get("name") or code).strip(),
+                "name": row["name"],
                 "market": market,
                 "close": base_close,
                 "change": base_change,
