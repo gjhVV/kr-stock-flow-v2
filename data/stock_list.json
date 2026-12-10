@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-10T14:47:53.555192+09:00",
-  "total_count": 3316,
+  "updated_at": "2026-12-10T20:16:26.745619+09:00",
+  "total_count": 3321,
   "markets": {
-    "KOSPI": 1590,
-    "KOSDAQ": 1726
+    "KOSPI": 1591,
+    "KOSDAQ": 1730
   },
   "source": "NAVER",
   "stocks": [
@@ -2306,6 +2306,12 @@
       "stock_type": "COMMON"
     },
     {
+      "code": "051780",
+      "name": "큐로홀딩스",
+      "market": "KOSDAQ",
+      "stock_type": "COMMON"
+    },
+    {
       "code": "051980",
       "name": "중앙첨단소재",
       "market": "KOSDAQ",
@@ -4244,6 +4250,12 @@
       "stock_type": "COMMON"
     },
     {
+      "code": "093920",
+      "name": "서원인텍",
+      "market": "KOSDAQ",
+      "stock_type": "COMMON"
+    },
+    {
       "code": "094170",
       "name": "동운아나텍",
       "market": "KOSDAQ",
@@ -5732,6 +5744,12 @@
       "stock_type": "COMMON"
     },
     {
+      "code": "172670",
+      "name": "에이엘티",
+      "market": "KOSDAQ",
+      "stock_type": "COMMON"
+    },
+    {
       "code": "173130",
       "name": "오파스넷",
       "market": "KOSDAQ",
@@ -7132,6 +7150,12 @@
     {
       "code": "256940",
       "name": "킵스파마",
+      "market": "KOSDAQ",
+      "stock_type": "COMMON"
+    },
+    {
+      "code": "257370",
+      "name": "피엔티엠에스",
       "market": "KOSDAQ",
       "stock_type": "COMMON"
     },
@@ -12778,6 +12802,12 @@
     {
       "code": "016710",
       "name": "대성홀딩스",
+      "market": "KOSPI",
+      "stock_type": "COMMON"
+    },
+    {
+      "code": "016740",
+      "name": "두올",
       "market": "KOSPI",
       "stock_type": "COMMON"
     },
