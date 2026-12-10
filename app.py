@@ -37,7 +37,7 @@ st.markdown(
 }
 .block-container {
     max-width: 1680px;
-    padding: 0.75rem 0.9rem 2.5rem;
+    padding: 0.75rem 0.85rem 2.5rem;
 }
 header[data-testid="stHeader"] {
     background: transparent !important;
@@ -86,6 +86,11 @@ ul[data-baseweb="menu"] li:hover {
 }
 
 /* 라디오 밝은 스타일 고정 */
+div[data-testid="stRadio"] > div[role="radiogroup"] {
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    gap: 12px !important;
+}
 div[data-baseweb="radio"] > div:first-child {
     background-color: #ffffff !important;
     border: 1.5px solid #cbd5e1 !important;
@@ -105,6 +110,7 @@ div[data-baseweb="radio"] input:checked + div {
     font-weight: 700 !important;
     font-size: 13px !important;
     padding: 4px 8px !important;
+    width: 100% !important;
 }
 .stButton > button:hover {
     background-color: #edf4ff !important;
@@ -117,34 +123,44 @@ div[data-baseweb="radio"] input:checked + div {
     border: 1.5px solid #1769e0 !important;
 }
 
-/* 모바일에서도 3칸 가로 1줄 유지 (매수자 선택 & 3일 연속 순매수 박스) */
-.inline-3col + div [data-testid="stHorizontalBlock"] {
-    flex-wrap: nowrap !important;
-    gap: 6px !important;
-}
-.inline-3col + div [data-testid="stColumn"] {
-    flex: 1 1 0% !important;
-    min-width: 0 !important;
-    width: 33.33% !important;
-}
-.inline-3col + div .stButton > button {
-    min-height: 36px !important;
-    font-size: 12px !important;
-    padding: 4px 6px !important;
-    white-space: nowrap !important;
+/* 모바일에서도 가로 3열 버튼 줄바꿈 방지 */
+@media (max-width: 768px) {
+    div[data-testid="stHorizontalBlock"] {
+        flex-wrap: nowrap !important;
+        gap: 6px !important;
+    }
+    div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+        flex: 1 1 0% !important;
+        min-width: 0 !important;
+    }
+    .stButton > button {
+        min-height: 34px !important;
+        height: 34px !important;
+        font-size: 11px !important;
+        padding: 0 4px !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+    }
+    div[data-testid="stTextInput"] input,
+    div[data-baseweb="select"] > div {
+        min-height: 36px !important;
+        font-size: 12px !important;
+    }
 }
 
 div[data-testid="stRadio"] label,
 div[data-testid="stRadio"] label p {
     color: #1e293b !important;
     font-weight: 700 !important;
+    white-space: nowrap !important;
 }
 
 .section-label {
     font-size: 12px;
     font-weight: 700;
     color: #64748b;
-    margin: 6px 0 4px;
+    margin: 7px 0 4px;
 }
 
 .hts-top-header {
@@ -625,7 +641,7 @@ def _toggle_investor(inv_name: str):
 # 검색 & 새로고침
 # ==========================================
 
-s_col1, s_col2 = st.columns([5, 1])
+s_col1, s_col2 = st.columns([4, 1])
 with s_col1:
     search_query = st.text_input(
         "종목 검색",
@@ -641,7 +657,7 @@ with s_col2:
 # 매수자 선택 (시장 선택처럼 한 줄 가로 배치 · 1/2/3개 자유 선택)
 # ==========================================
 
-st.markdown('<div class="section-label inline-3col">매수자 선택 (1개 · 2개 · 3개 자유 선택)</div>', unsafe_allow_html=True)
+st.markdown('<div class="section-label">매수자 선택 (1개 · 2개 · 3개 자유 선택)</div>', unsafe_allow_html=True)
 inv_cols = st.columns(3)
 for idx, inv in enumerate(INVESTORS):
     is_sel = inv in st.session_state.selected_investors
@@ -669,7 +685,7 @@ if not selected_investors:
     st.stop()
 
 # ==========================================
-# 3일 연속 순매수 필터링 및 한 줄 요약 버튼
+# 3일 연속 순매수 필터링 및 한 줄 요약 박스
 # ==========================================
 
 base_filtered = [
@@ -705,7 +721,7 @@ else:
     lbl0 = "전체"
     primary_total = len(three_day_qualified)
 
-st.markdown('<div class="section-label inline-3col">3일 연속 순매수</div>', unsafe_allow_html=True)
+st.markdown('<div class="section-label">3일 연속 순매수</div>', unsafe_allow_html=True)
 c1, c2, c3 = st.columns(3)
 with c1:
     if st.button(
@@ -860,7 +876,7 @@ else:
         chg = r["change"]
         chg_cls = "rise" if chg > 0 else ("fall" if chg < 0 else "flat")
         chg_text = html.escape(f"{fmt_signed_won(chg)} ({fmt_rate(r['change_rate'])})")
-        rate_text = html.escape(fmt_rate(r['change_rate']))
+        rate_text = html.escape(fmt_rate(r["change_rate"]))
         price_text = html.escape(fmt_price_won(r["close"]))
         qty_text = html.escape(fmt_compact_qty(r["net_quantity"]))
         amt_text = html.escape(fmt_compact_money(r["net_amount"]))
