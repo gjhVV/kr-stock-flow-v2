@@ -45,6 +45,26 @@ MAX_STOCK_RETRIES = 1
 RETRY_BACKOFF_SEC = 0.25
 MIN_SUCCESS_RATIO = 0.50
 
+DATE_KEYS = [
+    "bizdate",
+    "localTradedAt",
+    "tradeDate",
+    "businessDate",
+    "date",
+]
+
+PURE_BUY_QUANT_KEYS = {
+    "외국인": ["foreignerPureBuyQuant", "foreignerNetBuyQuant", "foreignerPureBuyVolume"],
+    "기관": ["organPureBuyQuant", "institutionPureBuyQuant", "organNetBuyQuant"],
+    "개인": ["individualPureBuyQuant", "individualNetBuyQuant", "individualPureBuyVolume"],
+}
+
+PURE_BUY_AMOUNT_KEYS = {
+    "외국인": ["foreignerPureBuyAmount", "foreignerNetBuyAmount"],
+    "기관": ["organPureBuyAmount", "institutionPureBuyAmount", "organNetBuyAmount"],
+    "개인": ["individualPureBuyAmount", "individualNetBuyAmount"],
+}
+
 QUANTITY_KEYS = [
     "netBuyQuantity",
     "netBuyQty",
@@ -59,14 +79,6 @@ AMOUNT_KEYS = [
     "netAmount",
     "netBuyValue",
     "net_amount",
-]
-
-DATE_KEYS = [
-    "bizdate",
-    "localTradedAt",
-    "tradeDate",
-    "businessDate",
-    "date",
 ]
 
 INVESTOR_MAPPING = {
@@ -288,6 +300,38 @@ def collect_investor_rows(stock, trend):
         if not isinstance(item, dict):
             continue
 
+        traded_date = parse_date(find_value(item, DATE_KEYS))
+        if traded_date is None or traded_date > today:
+            continue
+
+        date_str = traded_date.isoformat()
+
+        # 1) 날짜 1건에 외국인/기관/개인 순매수 수량이 함께 들어있는 네이버 구조 처리
+        has_pure_buy = any(
+            find_value(item, PURE_BUY_QUANT_KEYS[inv]) is not None
+            for inv in INVESTORS
+        )
+        if has_pure_buy:
+            close_price = parse_number(item.get("closePrice"))
+            for inv in INVESTORS:
+                qty = parse_number(find_value(item, PURE_BUY_QUANT_KEYS[inv]))
+                if qty is None:
+                    continue
+                amt = parse_number(find_value(item, PURE_BUY_AMOUNT_KEYS[inv]))
+                if amt is None:
+                    amt = round(qty * close_price, 0) if close_price is not None else 0.0
+                rows.append({
+                    "code": code,
+                    "name": name,
+                    "market": market,
+                    "investor": inv,
+                    "net_quantity": qty,
+                    "net_amount": amt,
+                    "date": date_str,
+                })
+            continue
+
+        # 2) 투자자별 개별 항목 구조 호환
         investor = (
             item.get("investorCode")
             or item.get("investorName")
@@ -300,13 +344,10 @@ def collect_investor_rows(stock, trend):
 
         quantity = parse_number(find_value(item, QUANTITY_KEYS))
         amount = parse_number(find_value(item, AMOUNT_KEYS))
-        traded_date = parse_date(find_value(item, DATE_KEYS))
-
-        if quantity is None or amount is None or traded_date is None:
+        if quantity is None:
             continue
-
-        if traded_date > today:
-            continue
+        if amount is None:
+            amount = 0.0
 
         rows.append({
             "code": code,
@@ -315,10 +356,9 @@ def collect_investor_rows(stock, trend):
             "investor": investor_name,
             "net_quantity": quantity,
             "net_amount": amount,
-            "date": traded_date.isoformat(),
+            "date": date_str,
         })
 
-    # 동일 종목·투자자·날짜 중복 제거
     dedup = {}
     for row in rows:
         dedup[(row["code"], row["investor"], row["date"])] = row
