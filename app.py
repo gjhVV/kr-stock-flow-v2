@@ -37,7 +37,7 @@ st.markdown(
 }
 .block-container {
     max-width: 1680px;
-    padding: 0.9rem 1.2rem 2.5rem;
+    padding: 0.75rem 0.9rem 2.5rem;
 }
 header[data-testid="stHeader"] {
     background: transparent !important;
@@ -50,7 +50,7 @@ div[data-testid="stTextInput"] input {
     color: #0f172a !important;
     border-color: #dce3ec !important;
     border-radius: 8px !important;
-    min-height: 42px !important;
+    min-height: 40px !important;
     -webkit-text-fill-color: #0f172a !important;
 }
 div[data-testid="stTextInput"] input::placeholder {
@@ -65,7 +65,7 @@ div[data-baseweb="select"] > div > div {
     color: #0f172a !important;
     border-color: #dce3ec !important;
     border-radius: 8px !important;
-    min-height: 42px !important;
+    min-height: 40px !important;
 }
 div[data-baseweb="select"] span,
 div[data-baseweb="select"] div,
@@ -100,10 +100,11 @@ div[data-baseweb="radio"] input:checked + div {
     background-color: #ffffff !important;
     color: #1e293b !important;
     border: 1px solid #dce3ec !important;
-    min-height: 42px !important;
+    min-height: 38px !important;
     border-radius: 8px !important;
     font-weight: 700 !important;
     font-size: 13px !important;
+    padding: 4px 8px !important;
 }
 .stButton > button:hover {
     background-color: #edf4ff !important;
@@ -116,32 +117,21 @@ div[data-baseweb="radio"] input:checked + div {
     border: 1.5px solid #1769e0 !important;
 }
 
-/* 요약 카드 버튼 (작은 라벨 + 큰 숫자 2줄 스타일) */
-div[data-testid="stColumn"]:has(button[key*="btn_card_"]) button,
-.summary-row .stButton > button {
-    min-height: 76px !important;
-    padding: 12px 16px !important;
-    border-radius: 10px !important;
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: flex-start !important;
-    justify-content: center !important;
-    text-align: left !important;
-    line-height: 1.35 !important;
+/* 모바일에서도 3칸 가로 1줄 유지 (매수자 선택 & 3일 연속 순매수 박스) */
+.inline-3col + div [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important;
+    gap: 6px !important;
 }
-.summary-row .stButton > button p {
-    white-space: pre-line !important;
-    text-align: left !important;
-    width: 100% !important;
-    font-size: 22px !important;
-    font-weight: 800 !important;
-    font-variant-numeric: tabular-nums !important;
-    margin: 0 !important;
+.inline-3col + div [data-testid="stColumn"] {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    width: 33.33% !important;
 }
-.summary-row .stButton > button p::first-line {
-    font-size: 11px !important;
-    font-weight: 600 !important;
-    color: #8490a2 !important;
+.inline-3col + div .stButton > button {
+    min-height: 36px !important;
+    font-size: 12px !important;
+    padding: 4px 6px !important;
+    white-space: nowrap !important;
 }
 
 div[data-testid="stRadio"] label,
@@ -150,20 +140,27 @@ div[data-testid="stRadio"] label p {
     font-weight: 700 !important;
 }
 
+.section-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: #64748b;
+    margin: 6px 0 4px;
+}
+
 .hts-top-header {
     background: #ffffff;
     border: 1px solid #e5eaf0;
     border-radius: 10px;
-    padding: 14px 18px;
-    margin-bottom: 10px;
+    padding: 12px 16px;
+    margin-bottom: 8px;
     display: flex;
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
 }
 .hts-top-title {
-    font-size: 20px;
+    font-size: 19px;
     font-weight: 800;
     color: #1e293b;
     letter-spacing: -0.5px;
@@ -171,7 +168,7 @@ div[data-testid="stRadio"] label p {
 .hts-top-sub {
     font-size: 11px;
     color: #64748b;
-    margin-top: 3px;
+    margin-top: 2px;
 }
 .hts-top-meta {
     font-size: 11px;
@@ -553,7 +550,6 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
 
 
 def is_three_day_net_buying(stock, inv):
-    """기본 조건: 최신 거래일 순매수 > 0 이면서 3일 이상 연속 순매수"""
     row = stock["latest_rows"].get(inv)
     if not row:
         return False
@@ -582,7 +578,7 @@ st.markdown(
 <div class="hts-top-header">
     <div>
         <div class="hts-top-title">📈 투자자별 순매수 랭킹</div>
-        <div class="hts-top-sub">기본 기준: 3일 연속 순매수 · 3일 연속 충족 종목 내 2개 이상 / 3개 모두 중복 구분</div>
+        <div class="hts-top-sub">3일 연속 순매수 기준 · 매수자 자유 선택 및 중복 구분</div>
     </div>
     <div class="hts-top-meta">
         수급 <b>{html.escape(fmt_kst(ranking_updated_at))}</b> &nbsp;|&nbsp;
@@ -626,7 +622,7 @@ def _toggle_investor(inv_name: str):
 
 
 # ==========================================
-# 필터 영역
+# 검색 & 새로고침
 # ==========================================
 
 s_col1, s_col2 = st.columns([5, 1])
@@ -641,30 +637,31 @@ with s_col2:
         st.cache_data.clear()
         st.rerun()
 
-opt1, opt2 = st.columns([3.2, 2.8])
-with opt1:
-    st.caption("매수자 선택 (3일 연속 순매수 기준 · 1개 · 2개 · 3개 자유 선택)")
-    inv_cols = st.columns(3)
-    for idx, inv in enumerate(INVESTORS):
-        is_sel = inv in st.session_state.selected_investors
-        with inv_cols[idx]:
-            if st.button(
-                f"{'● ' if is_sel else ''}{inv}",
-                key=f"inv_btn_{inv}",
-                type="primary" if is_sel else "secondary",
-                use_container_width=True,
-            ):
-                _toggle_investor(inv)
-                st.rerun()
+# ==========================================
+# 매수자 선택 (시장 선택처럼 한 줄 가로 배치 · 1/2/3개 자유 선택)
+# ==========================================
 
-with opt2:
-    st.caption("시장 선택")
-    market_choice = st.radio(
-        "시장",
-        ["전체"] + list(MARKETS),
-        horizontal=True,
-        label_visibility="collapsed",
-    )
+st.markdown('<div class="section-label inline-3col">매수자 선택 (1개 · 2개 · 3개 자유 선택)</div>', unsafe_allow_html=True)
+inv_cols = st.columns(3)
+for idx, inv in enumerate(INVESTORS):
+    is_sel = inv in st.session_state.selected_investors
+    with inv_cols[idx]:
+        if st.button(
+            f"{'● ' if is_sel else ''}{inv}",
+            key=f"inv_btn_{inv}",
+            type="primary" if is_sel else "secondary",
+            use_container_width=True,
+        ):
+            _toggle_investor(inv)
+            st.rerun()
+
+st.markdown('<div class="section-label">시장 선택</div>', unsafe_allow_html=True)
+market_choice = st.radio(
+    "시장",
+    ["전체"] + list(MARKETS),
+    horizontal=True,
+    label_visibility="collapsed",
+)
 
 selected_investors = st.session_state.selected_investors
 if not selected_investors:
@@ -672,8 +669,7 @@ if not selected_investors:
     st.stop()
 
 # ==========================================
-# 1단계: 기본 조건(3일 연속 순매수) 충족 종목 필터링
-# 2단계: 기본 충족 종목 내에서 중복 매수자 수(전체 / 2개 이상 / 3개 모두) 구분
+# 3일 연속 순매수 필터링 및 한 줄 요약 버튼
 # ==========================================
 
 base_filtered = [
@@ -683,7 +679,6 @@ base_filtered = [
     and (not search_query or search_query in s["name"].lower() or search_query in s["code"].lower())
 ]
 
-# 선택된 매수자 중 3일 연속 순매수를 충족한 종목만 1차 대상
 three_day_qualified = []
 for s in base_filtered:
     q_inv = [inv for inv in selected_investors if is_three_day_net_buying(s, inv)]
@@ -701,20 +696,20 @@ double_total = sum(1 for item in three_day_qualified if item["qual_count"] >= 2)
 triple_total = sum(1 for item in three_day_qualified if item["qual_count"] == 3)
 
 if len(selected_investors) == 1:
-    lbl0 = "3일연속 선택 1개"
+    lbl0 = "선택 1개"
     primary_total = len(three_day_qualified)
 elif len(selected_investors) == 2:
-    lbl0 = "3일연속 2개 모두"
+    lbl0 = "2개 모두"
     primary_total = sum(1 for item in three_day_qualified if item["all_selected_ok"])
 else:
-    lbl0 = "3일연속 전체 종목"
+    lbl0 = "전체"
     primary_total = len(three_day_qualified)
 
-st.markdown('<div class="summary-row">', unsafe_allow_html=True)
+st.markdown('<div class="section-label inline-3col">3일 연속 순매수</div>', unsafe_allow_html=True)
 c1, c2, c3 = st.columns(3)
 with c1:
     if st.button(
-        f"{lbl0}\n{primary_total:,}",
+        f"{lbl0} {primary_total:,}",
         key="btn_card_0",
         type="primary" if st.session_state.match_count == 0 else "secondary",
         use_container_width=True,
@@ -723,7 +718,7 @@ with c1:
         st.rerun()
 with c2:
     if st.button(
-        f"3일연속 2개 이상\n{double_total:,}",
+        f"2개 이상 {double_total:,}",
         key="btn_card_2",
         type="primary" if st.session_state.match_count == 2 else "secondary",
         use_container_width=True,
@@ -732,14 +727,13 @@ with c2:
         st.rerun()
 with c3:
     if st.button(
-        f"3일연속 3개 모두\n{triple_total:,}",
+        f"3개 모두 {triple_total:,}",
         key="btn_card_3",
         type="primary" if st.session_state.match_count == 3 else "secondary",
         use_container_width=True,
     ):
         st.session_state.match_count = 3
         st.rerun()
-st.markdown("</div>", unsafe_allow_html=True)
 
 active_rows = []
 for item in three_day_qualified:
@@ -799,7 +793,7 @@ sort_options = {
     "change_rate": "등락률순",
     "close": "현재가순",
     "name": "종목명순",
-    "matched_count": "3일연속 매수자 수",
+    "matched_count": "매수자 수순",
     "last_date": "거래일순",
 }
 sc1, sc2, sc3, sc4 = st.columns([2.0, 1.0, 1.0, 1.2])
@@ -866,7 +860,7 @@ else:
         chg = r["change"]
         chg_cls = "rise" if chg > 0 else ("fall" if chg < 0 else "flat")
         chg_text = html.escape(f"{fmt_signed_won(chg)} ({fmt_rate(r['change_rate'])})")
-        rate_text = html.escape(fmt_rate(r["change_rate"]))
+        rate_text = html.escape(fmt_rate(r['change_rate']))
         price_text = html.escape(fmt_price_won(r["close"]))
         qty_text = html.escape(fmt_compact_qty(r["net_quantity"]))
         amt_text = html.escape(fmt_compact_money(r["net_amount"]))
