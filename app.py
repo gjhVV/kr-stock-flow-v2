@@ -100,30 +100,6 @@ div[data-baseweb="radio"] input:checked + div {
     border-color: #1769e0 !important;
 }
 
-/* st.pills / 칩 스타일 고정 */
-div[data-testid="stPills"] > div {
-    display: flex !important;
-    flex-direction: row !important;
-    flex-wrap: nowrap !important;
-    gap: 8px !important;
-}
-div[data-testid="stPills"] button {
-    background-color: #ffffff !important;
-    color: #1e293b !important;
-    border: 1px solid #dce3ec !important;
-    border-radius: 8px !important;
-    font-weight: 700 !important;
-    font-size: 12px !important;
-    min-height: 36px !important;
-    padding: 4px 12px !important;
-}
-div[data-testid="stPills"] button[aria-pressed="true"],
-div[data-testid="stPills"] button[aria-checked="true"] {
-    background-color: #edf4ff !important;
-    color: #1769e0 !important;
-    border: 1.5px solid #1769e0 !important;
-}
-
 /* 일반 버튼 흰색 계열 고정 및 선택(primary) 강조 */
 .stButton > button {
     background-color: #ffffff !important;
@@ -147,11 +123,11 @@ div[data-testid="stPills"] button[aria-checked="true"] {
     border: 1.5px solid #1769e0 !important;
 }
 
-/* 좁은 화면에서도 가로 3열 버튼 줄바꿈 방지 */
+/* 좁은 화면에서도 가로 버튼 줄바꿈 방지 */
 @media (max-width: 600px) {
     div[data-testid="stHorizontalBlock"] {
         flex-wrap: nowrap !important;
-        gap: 6px !important;
+        gap: 5px !important;
     }
     div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
         flex: 1 1 0% !important;
@@ -161,16 +137,10 @@ div[data-testid="stPills"] button[aria-checked="true"] {
         min-height: 34px !important;
         height: 34px !important;
         font-size: 11px !important;
-        padding: 0 4px !important;
+        padding: 0 3px !important;
         white-space: nowrap !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
-    }
-    div[data-testid="stPills"] button {
-        flex: 1 1 0% !important;
-        min-height: 34px !important;
-        font-size: 11px !important;
-        padding: 4px 6px !important;
     }
     div[data-testid="stTextInput"] input,
     div[data-baseweb="select"] > div {
@@ -647,14 +617,30 @@ if not stocks:
 # 상태 초기화
 # ==========================================
 
+if "selected_investors" not in st.session_state:
+    st.session_state.selected_investors = list(INVESTORS)
 if "match_count" not in st.session_state:
     st.session_state.match_count = 0
 if "sort_key" not in st.session_state:
     st.session_state.sort_key = "net_amount"
 if "sort_desc" not in st.session_state:
     st.session_state.sort_desc = True
-if "prev_investors" not in st.session_state:
-    st.session_state.prev_investors = list(INVESTORS)
+
+
+def _select_all_investors():
+    st.session_state.selected_investors = list(INVESTORS)
+    st.session_state.match_count = 0
+
+
+def _toggle_investor(inv_name: str):
+    cur = list(st.session_state.selected_investors)
+    if inv_name in cur:
+        cur.remove(inv_name)
+    else:
+        cur.append(inv_name)
+    st.session_state.selected_investors = [i for i in INVESTORS if i in cur]
+    st.session_state.match_count = 0
+
 
 # ==========================================
 # 검색 & 새로고침
@@ -673,30 +659,33 @@ with s_col2:
         st.rerun()
 
 # ==========================================
-# 매수자 선택 (1·2·3개 자유 선택) & 시장 선택
+# 매수자 선택 (맨 앞 '전체' 박스 + 외국인 · 기관 · 개인)
 # ==========================================
 
-st.markdown('<div class="section-label">매수자 선택 (1개 · 2개 · 3개 자유 선택)</div>', unsafe_allow_html=True)
-if hasattr(st, "pills"):
-    picked = st.pills(
-        "매수자 선택",
-        options=list(INVESTORS),
-        default=list(INVESTORS),
-        selection_mode="multi",
-        label_visibility="collapsed",
-        key="investor_pills",
-    )
-    selected_investors = [i for i in INVESTORS if i in (picked or [])]
-else:
-    inv_cols = st.columns(3)
-    selected_investors = []
-    for idx, inv in enumerate(INVESTORS):
-        if inv_cols[idx].checkbox(inv, value=True, key=f"inv_chk_{inv}"):
-            selected_investors.append(inv)
+st.markdown('<div class="section-label">매수자 선택 (전체 또는 1·2·3개 자유 선택)</div>', unsafe_allow_html=True)
+inv_cols = st.columns(1 + len(INVESTORS))
+is_all_sel = set(st.session_state.selected_investors) == set(INVESTORS)
+with inv_cols[0]:
+    if st.button(
+        "전체",
+        key="inv_btn_all",
+        type="primary" if is_all_sel else "secondary",
+        use_container_width=True,
+    ):
+        _select_all_investors()
+        st.rerun()
 
-if selected_investors != st.session_state.prev_investors:
-    st.session_state.prev_investors = list(selected_investors)
-    st.session_state.match_count = 0
+for idx, inv in enumerate(INVESTORS, start=1):
+    is_sel = inv in st.session_state.selected_investors
+    with inv_cols[idx]:
+        if st.button(
+            inv,
+            key=f"inv_btn_{inv}",
+            type="primary" if is_sel else "secondary",
+            use_container_width=True,
+        ):
+            _toggle_investor(inv)
+            st.rerun()
 
 st.markdown('<div class="section-label">시장 선택</div>', unsafe_allow_html=True)
 market_choice = st.radio(
@@ -706,6 +695,7 @@ market_choice = st.radio(
     label_visibility="collapsed",
 )
 
+selected_investors = st.session_state.selected_investors
 if not selected_investors:
     st.info("매수자를 1개 이상 선택하세요.")
     st.stop()
@@ -737,7 +727,6 @@ for s in base_filtered:
 double_total = sum(1 for item in three_day_qualified if item["qual_count"] >= 2)
 triple_total = sum(1 for item in three_day_qualified if item["qual_count"] == 3)
 
-# 1개·2개·3개 선택 모두 첫 박스는 선택한 매수자 기준 3일 연속 순매수 전체 종목 수 표시
 lbl0 = "전체"
 primary_total = len(three_day_qualified)
 
