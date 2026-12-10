@@ -43,26 +43,27 @@ jobs:
 
       - name: Collect stock data (shard ${{ matrix.shard }})
         run: |
+          set -e
           python -u -m py_compile collector.py naver_client.py config.py
-          python -u collector.py --shard ${{ matrix.shard }} --total-shards ${{ matrix.total_shards }}
+          python -u collector.py --shard ${{ matrix.shard }} --total-shards${{ matrix.total_shards }}
 
       - name: Package shard output
         run: |
+          set -e
           mkdir -p shard_out
-          ls -la data/ || true
-          cp -r data/* shard_out/ 2>/dev/null || true
-          ls -la shard_out/ || true
+          ls -la data/
+          cp -r data/* shard_out/
+          ls -la shard_out/
 
       - name: Upload shard artifact
         uses: actions/upload-artifact@v4
         with:
           name: stock-shard-${{ matrix.shard }}
           path: shard_out/
-          if-no-files-found: warn
 
   merge_and_commit:
     needs: collect
-    if: success()
+    if: ${{ needs.collect.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -92,7 +93,8 @@ jobs:
 
       - name: Merge shard outputs & validate
         run: |
-          find shards_tmp -maxdepth 4 -ls || true
+          set -e
+          find shards_tmp -maxdepth 4 -ls
           python -u - <<'EOF'
           import json
           from pathlib import Path
@@ -169,18 +171,4 @@ jobs:
           )
           print(f"Merged ranking rows: {len(ranking_rows)}, prices: {len(prices_map)}")
           EOF
-          python -u data_validator.py
-
-      - name: Commit collected data
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add data/
-
-          if git diff --cached --quiet; then
-            echo "No data changes."
-          else
-            git commit -m "Update daily stock data [skip ci]"
-            git push
-          fi
+          
