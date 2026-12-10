@@ -1,71 +1,53 @@
-📈 투자자별 순매수 랭킹 (KR Stock Flow v2)
-한국 주식 시장(KOSPI · KOSDAQ)의 투자자별(외국인 · 기관 · 개인) 3일 연속 순매수 종목을 추적하고, HTS 스타일의 대시보드에서 실시간으로 분석하는 프로젝트입니다.
+# 📈 KR Stock Flow v2 — 국내 주식 투자자별 연속 순매수 랭킹 대시보드
 
-✨ 주요 기능
-1. KIS Open API 기반 자동 데이터 수집 (collector.py)
-한국투자증권(KIS) Open API 연동: 일별 투자자 수급(FHKST01010900) 및 일별 주가(FHKST01010400)를 수집합니다.
-적응형 호출 속도 제어 (AdaptiveRateController): 초당 호출 제한(TPS) 및 응답 성공률에 맞춰 워커 수와 요청 간격을 자동 조절합니다.
-당일 미갱신 방어 및 Upsert 병합:
-장 마감 후 당일 수급 데이터가 아직 반영되지 않은 경우 기존 데이터를 덮어쓰지 않고 보존합니다.
-기존 (종목코드, 투자자, 거래일) 데이터에 신규 수집 데이터만 병합(Upsert)하여 연속 순매수 일수(streak)가 끊기지 않도록 유지합니다.
-데이터 용량 최적화: 최근 10거래일(KEEP_TRADING_DAYS = 10) 수급 이력과 23거래일 주가 이력만 유지하여 GitHub 저장소 용량을 안정적으로 관리합니다.
-2. GitHub Actions 일일 자동 수집 (.github/workflows/daily-collection.yml)
-실행 스케줄: 애프터마켓 종료 후 평일 20:15 KST (UTC 11:15) 하루 1회 자동 실행 (workflow_dispatch 수동 실행 지원)
-자동 검증 및 커밋: data_validator.py로 수집 데이터 무결성을 검증한 뒤 data/ 디렉터리를 자동 커밋·푸시합니다.
-3. HTS 스타일 반응형 대시보드 (app.py & kis_realtime.py)
-매수자 자유 선택 및 중복 구분:
-전체, 외국인, 기관, 개인을 자유롭게 조합해 필터링할 수 있습니다.
-3일 연속 순매수 요약 박스(전체, 2개 이상, 3개 모두)로 동시 순매수 종목을 한눈에 확인할 수 있습니다.
-장중 실시간 현재가 지연 로딩 (09:00 ~ 15:30 KST):
-정규장 시간대에는 화면 상단 10종목부터 우선 조회하고, 스크롤·드래그 시 뷰포트에 진입하는 종목을 IntersectionObserver로 감지해 순차 갱신합니다.
-정규장 외 시간에는 불필요한 API 호출 없이 수집된 정규장 종가를 표시합니다.
-반응형 레이아웃 자동 전환:
-데스크탑(넓은 화면)에서는 정렬 가능한 HTS 테이블로, 모바일(좁은 화면)에서는 카드 뷰로 자동 전환됩니다.
-🗂 프로젝트 구조
+한국투자증권(KIS) Open API를 통해 국내 상장 종목(KOSPI · KOSDAQ)의 **외국인 · 기관 · 개인** 일별 순매수 수급과 주가 추이를 자동 수집하고, **3일 연속 순매수** 종목을 실시간으로 필터링·분석하는 Streamlit 기반 HTS 스타일 대시보드입니다.
+
+---
+
+## ✨ 주요 기능
+
+### 1. 투자자별 3일 연속 순매수 분석 (`app.py`)
+- **매수자 자유 조합 필터**: `전체` 또는 `외국인`, `기관`, `개인` 중 1개, 2개, 3개를 자유롭게 선택해 교집합/합집합 조건 확인
+- **중복 매수자 구분 요약**: 선택한 매수자 기준 `전체` / `2개 이상` / `3개 모두` 일치 종목 수 요약 및 원클릭 필터링
+- **전체 종목 무제한 조회**: 임의 표시 개수 제한 없이 조건에 일치하는 전 종목 연속 표시
+- **다양한 정렬 기준**: 순매수 금액순, 순매수 수량순, 연속 순매수일순, 등락률순, 현재가순, 종목명순, 매수자 수순, 거래일순
+- **반응형 자동 레이아웃**:
+  - **큰 화면(데스크탑 / 갤럭시 폴더 펼침 화면)**: 컬럼 헤더 정렬을 지원하는 고정 헤더 HTS 테이블
+  - **작은 화면(모바일 / 폴더 접힘 화면)**: 터치 친화형 카드 뷰 자동 전환
+
+### 2. 장중 실시간 현재가 지연 로딩 (`kis_realtime.py`)
+- **정규장(09:00 ~ 15:30 KST) 자동 활성화**: 장외 시간에는 불필요한 API 호출을 차단하고 수집된 정규장 종가를 유지
+- **가시 영역 우선 큐(`IntersectionObserver`)**:
+  1. 첫 화면 상단 **10종목**을 최우선으로 즉시 조회
+  2. 스크롤·드래그로 화면에 새로 진입하는 종목들을 5종목씩 순차 조회
+- **깜빡임 없는 부분 DOM 패치**: 전체 페이지 재실행(`rerun`) 없이 가격, 등락률, 실시간 배지만 부드럽게 업데이트
+
+### 3. 안정화된 KIS Open API 데이터 수집 파이프라인 (`collector.py`)
+- **한국투자증권(KIS) Open API 연동**: OAuth 접근토큰 자동 발급 및 임시 디렉터리(`/tmp`) 캐싱으로 Git 저장소 오염 방지
+- **적응형 속도 제어(`AdaptiveRateController`)**: 초당 호출 제한(`EGW00201`/429) 감지 시 워커 수와 요청 간격을 자동 조절
+- **기존 데이터 병합(`Upsert`) 및 용량 최적화**:
+  - 기존 `(종목코드, 투자자, 거래일)` 이력을 보존한 채 신규 데이터만 병합
+  - 최근 `KEEP_TRADING_DAYS`(기본 10거래일)만 유지하고 이중 저장을 제거해 `ranking.json` 용량 안정화
+- **당일 날짜 미갱신 방어**: 장 마감 후 실행 시 당일 수급 데이터가 아직 반영되지 않았으면 기존 데이터를 덮어쓰지 않고 보존
+
+---
+
+## 📁 프로젝트 구조
+
+```text
 kr-stock-flow-v2/
-├── .github/
-│   └── workflows/
-│       └── daily-collection.yml   # 평일 20:15 KST 자동 수집 워크플로우
+├── app.py                              # Streamlit 메인 대시보드 및 실시간 조회 브릿지
+├── kis_realtime.py                     # 장중 KIS 현재가(FHKST01010100) 배치 조회 모듈
+├── collector.py                        # KIS Open API 기반 일별 수급·주가 수집기
+├── config.py                           # 경로, 투자자, 시장 등 공통 설정
+├── stock_universe.py                   # 국내 상장 종목 유니버스 관리
+├── utils.py                            # 날짜·숫자·종목코드 정규화 유틸리티
+├── data_validator.py                   # 수집된 JSON 데이터 무결성 검증 스크립트
+├── requirements.txt                    # Python 의존성 패키지 목록
 ├── data/
-│   ├── stock_list.json            # KOSPI/KOSDAQ 일반주식 종목 목록
-│   ├── ranking.json               # 최근 10거래일 투자자별 순매수 데이터
-│   └── price_history.json         # 최근 23거래일 일별 종가 이력
-├── app.py                         # Streamlit 메인 대시보드
-├── collector.py                   # KIS Open API 일일 데이터 수집기
-├── kis_realtime.py                # 장중 현재가 배치 조회 모듈
-├── config.py                      # 경로 및 기본 설정 상수
-├── stock_universe.py              # 국내 상장 종목 목록 관리
-├── utils.py                       # 날짜/숫자/종목코드 정규화 유틸리티
-├── data_validator.py              # 수집 데이터 무결성 검증 스크립트
-├── requirements.txt               # Python 패키지 의존성
-└── README.md
-⚙️ 설치 및 환경변수 설정
-1. 패키지 설치
-pip install -r requirements.txt
-2. KIS Open API 키 설정
-한국투자증권 Open API 포털에서 발급받은 APP_KEY와 APP_SECRET을 환경변수 또는 Secrets에 등록합니다.
-
-GitHub Actions (일일 자동 수집용)
-
-저장소 Settings → Secrets and variables → Actions에 아래 시크릿 등록:
-KIS_APP_KEY
-KIS_APP_SECRET
-Streamlit Cloud (장중 실시간 현재가 조회용)
-
-앱 Settings → Secrets에 아래 내용 등록:
-KIS_APP_KEY = "발급받은_APP_KEY"
-KIS_APP_SECRET = "발급받은_APP_SECRET"
-로컬 실행 시 환경변수 예시
-
-export KIS_APP_KEY="발급받은_APP_KEY"
-export KIS_APP_SECRET="발급받은_APP_SECRET"
-🚀 실행 방법
-수동 데이터 수집
-python collector.py
-당일 날짜 미갱신 방어를 무시하고 강제로 저장하려면 --force-write 옵션을 사용합니다:
-python collector.py --force-write
-대시보드 로컬 실행
-streamlit run app.py
-📝 참고 사항
-모든 수급·주가 데이터는 투자 참고용이며, 최종 투자 판단의 책임은 사용자 본인에게 있습니다.
-장중 실시간 현재가 조회는 평일 정규장(09:00 ~ 15:30 KST) 에만 활성화됩니다.
+│   ├── stock_list.json                 # 수집 대상 종목 목록
+│   ├── ranking.json                    # 투자자별 일별 순매수 데이터 (최근 10거래일)
+│   └── price_history.json              # 종목별 최근 일별 종가 이력
+└── .github/
+    └── workflows/
+        └── daily-collection.yml        # 평일 20:15 KST 자동 수집 워크플로우
