@@ -2,7 +2,6 @@ name: Daily Stock Collection
 
 on:
   schedule:
-    # 한국 시간 평일 오후 4시 30분 (UTC 07:30)
     - cron: "30 7 * * 1-5"
 
   workflow_dispatch:
@@ -42,15 +41,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Restore previous data cache
-        uses: actions/cache@v4
-        with:
-          path: data
-          key: kr-stock-data-${{ github.run_id }}-${{ matrix.shard }}
-          restore-keys: |
-            kr-stock-data-latest-
-            kr-stock-data-
-
       - name: Collect stock data (shard ${{ matrix.shard }})
         run: |
           python -u -m py_compile collector.py naver_client.py config.py
@@ -59,7 +49,9 @@ jobs:
       - name: Package shard output
         run: |
           mkdir -p shard_out
+          ls -la data/ || true
           cp -r data/* shard_out/ 2>/dev/null || true
+          ls -la shard_out/ || true
 
       - name: Upload shard artifact
         uses: actions/upload-artifact@v4
@@ -99,6 +91,7 @@ jobs:
 
       - name: Merge shard outputs & validate
         run: |
+          find shards_tmp -maxdepth 4 -ls || true
           python -u - <<'EOF'
           import json
           from pathlib import Path
@@ -125,7 +118,8 @@ jobs:
           for p in shards_dir.rglob("*.json"):
               try:
                   payload = json.loads(p.read_text(encoding="utf-8"))
-              except Exception:
+              except Exception as error:
+                  print(f"Skip {p}: {error}")
                   continue
               if "ranking" in p.name and isinstance(payload.get("stocks"), list):
                   for row in payload["stocks"]:
@@ -165,14 +159,6 @@ jobs:
           print(f"Merged ranking rows: {len(ranking_rows)}, prices: {len(prices_map)}")
           EOF
           python -u data_validator.py
-
-      - name: Update data cache
-        uses: actions/cache@v4
-        with:
-          path: data
-          key: kr-stock-data-latest-${{ github.run_id }}
-          restore-keys: |
-            kr-stock-data-latest-
 
       - name: Commit collected data
         run: |
