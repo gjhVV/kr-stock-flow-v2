@@ -808,7 +808,7 @@ for item in three_day_qualified:
     )
 
 # ==========================================
-# 정렬 바 (화면 폭 기준 자동 전환)
+# 정렬 바 (개수 제한 박스 없이 전체 종목 표시)
 # ==========================================
 
 sort_options = {
@@ -821,7 +821,7 @@ sort_options = {
     "matched_count": "매수자 수순",
     "last_date": "거래일순",
 }
-sc1, sc2, sc3 = st.columns([2.2, 1.0, 1.0])
+sc1, sc2 = st.columns([3.0, 1.0])
 with sc1:
     chosen_sort = st.selectbox(
         "정렬 기준",
@@ -835,13 +835,6 @@ with sc2:
     if st.button("↓ 내림차순" if st.session_state.sort_desc else "↑ 오름차순", use_container_width=True):
         st.session_state.sort_desc = not st.session_state.sort_desc
         st.rerun()
-with sc3:
-    row_limit_label = st.selectbox(
-        "표시 행 수",
-        ["100개", "300개", "500개", "전체"],
-        index=1,
-        label_visibility="collapsed",
-    )
 
 active_rows.sort(
     key=lambda r: (
@@ -852,10 +845,9 @@ active_rows.sort(
     reverse=st.session_state.sort_desc,
 )
 
-limit_map = {"100개": 100, "300개": 300, "500개": 500, "전체": len(active_rows)}
-visible_rows = active_rows[: limit_map[row_limit_label]]
+visible_rows = active_rows
 
-st.caption(f"3일 연속 순매수 일치 종목: **{len(active_rows):,}개** (펼친 큰 화면: 표 · 접은 작은 화면: 카드 자동 전환)")
+st.caption(f"3일 연속 순매수 일치 종목: **{len(active_rows):,}개** 전체 표시 (펼친 큰 화면: 표 · 접은 작은 화면: 카드 자동 전환)")
 
 # ==========================================
 # 화면 폭 자동 전환 (펼친 큰 화면: 데스크탑 표 / 접은 작은 화면: 모바일 카드)
