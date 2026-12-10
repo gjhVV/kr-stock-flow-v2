@@ -56,7 +56,7 @@ KIS_INVESTOR_TR_ID = os.getenv("KIS_INVESTOR_TR_ID", "FHKST01010900")
 KIS_PRICE_TR_ID = os.getenv("KIS_PRICE_TR_ID", "FHKST01010400")
 
 # 수급 보관 거래일 수 (최근 N거래일만 유지하여 ranking.json 용량 안정화)
-KEEP_TRADING_DAYS = int(os.getenv("KEEP_TRADING_DAYS", "10"))
+KEEP_TRADING_DAYS = int(os.getenv("KEEP_TRADING_DAYS", "6"))
 KEEP_PRICE_DAYS = int(os.getenv("KEEP_PRICE_DAYS", "23"))
 
 # KIS Open API 초당 호출 제한(TPS)을 고려한 안정적 속도 설정
@@ -141,7 +141,6 @@ class KisApiClient:
         self._lock = threading.Lock()
         self._access_token: str | None = None
         self._token_expires_at: float = 0.0
-        # Git 저장소(data/) 밖의 임시 디렉터리에 토큰 캐시 저장
         self._token_cache_file = Path(tempfile.gettempdir()) / "kr_stock_flow_kis_token.json"
 
     def _load_cached_token(self) -> str | None:
@@ -515,14 +514,35 @@ def _extract_kis_investor_pair(item: dict, prefix: str):
     return qty, amt
 
 
+def _normalize_ranking_row(row: dict) -> dict | None:
+    if not isinstance(row, dict):
+        return None
+    code = normalize_code(row.get("code") or row.get("c"))
+    inv = normalize_investor(row.get("investor") or row.get("i"))
+    dt = str(row.get("date") or row.get("d") or "")[:10]
+    if not code or not inv or not dt:
+        return None
+
+    raw_qty = row.get("net_quantity") if "net_quantity" in row else row.get("q")
+    raw_amt = row.get("net_amount") if "net_amount" in row else row.get("a")
+    qty_num = parse_number(raw_qty)
+    amt_num = parse_number(raw_amt)
+
+    return {
+        "code": code,
+        "investor": inv,
+        "net_quantity": qty_num if qty_num is not None else 0.0,
+        "net_amount": amt_num if amt_num is not None else 0.0,
+        "date": dt,
+    }
+
+
 def collect_investor_rows(stock, trend):
     rows = []
     if not isinstance(trend, list):
         raise ValueError("투자자 데이터 배열 오류")
 
     code = normalize_code(stock.get("code")) or str(stock.get("code", "")).zfill(6)
-    name = str(stock.get("name", "")).strip()
-    market = stock.get("market")
     today = now_korea().date()
 
     prefix_map = {
@@ -556,8 +576,6 @@ def collect_investor_rows(stock, trend):
             )
             rows.append({
                 "code": code,
-                "name": name,
-                "market": market,
                 "investor": inv,
                 "net_quantity": final_qty,
                 "net_amount": final_amt,
@@ -591,8 +609,6 @@ def collect_investor_rows(stock, trend):
 
         rows.append({
             "code": code,
-            "name": name,
-            "market": market,
             "investor": investor_name,
             "net_quantity": final_qty,
             "net_amount": final_amt,
@@ -621,18 +637,16 @@ def normalize_price_history_rows(raw_history):
 
 
 def index_old_ranking(payload):
+    if not isinstance(payload, dict):
+        return {}
     raw_list = payload.get("rows") if isinstance(payload.get("rows"), list) else payload.get("stocks", [])
     if not isinstance(raw_list, list):
         return {}
     result = {}
     for row in raw_list:
-        if not isinstance(row, dict):
-            continue
-        code = normalize_code(row.get("code")) or str(row.get("code", ""))
-        inv = normalize_investor(row.get("investor"))
-        dt = str(row.get("date", ""))[:10]
-        if code and inv and dt:
-            result[(code, inv, dt)] = row
+        norm = _normalize_ranking_row(row)
+        if norm:
+            result[(norm["code"], norm["investor"], norm["date"])] = norm
     return result
 
 
@@ -711,10 +725,6 @@ def collect_one_stock(stock, controller: AdaptiveRateController):
 
 
 def merge_ranking(old_payload, new_results):
-    """
-    기존 (code, investor, date) 데이터를 유지하면서 새로 수집된 항목을 Upsert 병합하고,
-    최근 KEEP_TRADING_DAYS 거래일만 남겨 파일 용량을 일정하게 유지.
-    """
     merged_map = index_old_ranking(old_payload)
 
     for item in new_results:
@@ -722,11 +732,9 @@ def merge_ranking(old_payload, new_results):
         if not inv_rows:
             continue
         for row in inv_rows:
-            code = normalize_code(row.get("code")) or str(row.get("code", ""))
-            inv = normalize_investor(row.get("investor"))
-            dt = str(row.get("date", ""))[:10]
-            if code and inv and dt:
-                merged_map[(code, inv, dt)] = row
+            norm = _normalize_ranking_row(row)
+            if norm:
+                merged_map[(norm["code"], norm["investor"], norm["date"])] = norm
 
     all_dates = sorted({dt for (_, _, dt) in merged_map.keys() if dt})
     keep_dates = set(all_dates[-KEEP_TRADING_DAYS:]) if KEEP_TRADING_DAYS > 0 else set(all_dates)
@@ -769,7 +777,7 @@ def should_skip_ranking_overwrite(
         return False, "강제 저장(--force-write) 활성화"
 
     old_latest = get_latest_ranking_date(old_ranking)
-    new_dates = [str(r.get("date", ""))[:10] for r in merged_rows if r.get("date")]
+    new_dates = [str(r.get("date") or r.get("d") or "")[:10] for r in merged_rows if (r.get("date") or r.get("d"))]
     new_latest = max(new_dates) if new_dates else ""
 
     now_kst = now_korea()
@@ -904,6 +912,22 @@ def collect_all_stocks(
     }
 
 
+def _to_compact_rows(rows: list[dict]) -> list[dict]:
+    compact = []
+    for r in rows:
+        norm = _normalize_ranking_row(r)
+        if not norm:
+            continue
+        compact.append({
+            "c": norm["code"],
+            "i": norm["investor"],
+            "q": norm["net_quantity"],
+            "a": norm["net_amount"],
+            "d": norm["date"],
+        })
+    return compact
+
+
 def save_collection_result(
     result,
     shard: int = 0,
@@ -928,15 +952,15 @@ def save_collection_result(
     if skip_ranking:
         logger.warning("수급 랭킹 파일 덮어쓰기 방어 발동: %s (기존 %s 유지)", reason, ranking_target.name)
     else:
-        logger.info("수급 랭킹 저장 진행: %s (총 %s행)", reason, len(result["ranking"]))
-        # 이중 저장(rows + stocks)을 제거하여 ranking.json 용량을 절반 이하로 유지
+        compact_rows = _to_compact_rows(result["ranking"])
+        logger.info("수급 랭킹 저장 진행: %s (총 %s행)", reason, len(compact_rows))
         ranking_payload = {
             "updated_at": updated_at,
             "total_count": result["total_count"],
             "success_count": result["success_count"],
             "failure_count": result["failure_count"],
             "investor_success_count": result["investor_success_count"],
-            "rows": result["ranking"],
+            "rows": compact_rows,
         }
         temp = ranking_target.with_suffix(".json.tmp")
         try:
