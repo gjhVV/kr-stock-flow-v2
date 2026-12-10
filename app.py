@@ -552,14 +552,15 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
     return stocks_list, ranking_updated_at, (rt_updated_at or price_updated_at)
 
 
-def is_net_buying(stock, inv):
+def is_three_day_net_buying(stock, inv):
+    """기본 조건: 최신 거래일 순매수 > 0 이면서 3일 이상 연속 순매수"""
     row = stock["latest_rows"].get(inv)
     if not row:
         return False
     qty = to_number(row.get("net_quantity"))
     amt = to_number(row.get("net_amount"))
     val = qty if qty is not None else amt
-    return val is not None and val > 0
+    return (val is not None and val > 0) and stock["streaks"].get(inv, 0) >= 3
 
 
 # ==========================================
@@ -581,7 +582,7 @@ st.markdown(
 <div class="hts-top-header">
     <div>
         <div class="hts-top-title">📈 투자자별 순매수 랭킹</div>
-        <div class="hts-top-sub">외국인 · 기관 · 개인 순매수 수급 분석 (1개 · 2개 · 3개 매수자 선택)</div>
+        <div class="hts-top-sub">기본 기준: 3일 연속 순매수 · 3일 연속 충족 종목 내 2개 이상 / 3개 모두 중복 구분</div>
     </div>
     <div class="hts-top-meta">
         수급 <b>{html.escape(fmt_kst(ranking_updated_at))}</b> &nbsp;|&nbsp;
@@ -625,7 +626,7 @@ def _toggle_investor(inv_name: str):
 
 
 # ==========================================
-# 필터 영역 (체크박스 없이 버튼으로 1·2·3개 매수자 선택)
+# 필터 영역
 # ==========================================
 
 s_col1, s_col2 = st.columns([5, 1])
@@ -642,7 +643,7 @@ with s_col2:
 
 opt1, opt2 = st.columns([3.2, 2.8])
 with opt1:
-    st.caption("매수자 선택 (1개 · 2개 · 3개 자유 선택)")
+    st.caption("매수자 선택 (3일 연속 순매수 기준 · 1개 · 2개 · 3개 자유 선택)")
     inv_cols = st.columns(3)
     for idx, inv in enumerate(INVESTORS):
         is_sel = inv in st.session_state.selected_investors
@@ -671,7 +672,8 @@ if not selected_investors:
     st.stop()
 
 # ==========================================
-# 요약 카드 버튼 (작은 라벨 + 큰 숫자만 깔끔하게 표시)
+# 1단계: 기본 조건(3일 연속 순매수) 충족 종목 필터링
+# 2단계: 기본 충족 종목 내에서 중복 매수자 수(전체 / 2개 이상 / 3개 모두) 구분
 # ==========================================
 
 base_filtered = [
@@ -681,30 +683,32 @@ base_filtered = [
     and (not search_query or search_query in s["name"].lower() or search_query in s["code"].lower())
 ]
 
-evaluated = []
+# 선택된 매수자 중 3일 연속 순매수를 충족한 종목만 1차 대상
+three_day_qualified = []
 for s in base_filtered:
-    matched = [inv for inv in selected_investors if is_net_buying(s, inv)]
-    evaluated.append(
-        {
-            "stock": s,
-            "matched": matched,
-            "matched_count": len(matched),
-            "all_selected_ok": len(matched) == len(selected_investors),
-        }
-    )
+    q_inv = [inv for inv in selected_investors if is_three_day_net_buying(s, inv)]
+    if q_inv:
+        three_day_qualified.append(
+            {
+                "stock": s,
+                "qualified": q_inv,
+                "qual_count": len(q_inv),
+                "all_selected_ok": len(q_inv) == len(selected_investors),
+            }
+        )
 
-double_total = sum(1 for item in evaluated if item["matched_count"] >= 2)
-triple_total = sum(1 for item in evaluated if item["matched_count"] == 3)
+double_total = sum(1 for item in three_day_qualified if item["qual_count"] >= 2)
+triple_total = sum(1 for item in three_day_qualified if item["qual_count"] == 3)
 
 if len(selected_investors) == 1:
-    lbl0 = "선택 1개 순매수"
-    primary_total = sum(1 for item in evaluated if item["matched_count"] >= 1)
+    lbl0 = "3일연속 선택 1개"
+    primary_total = len(three_day_qualified)
 elif len(selected_investors) == 2:
-    lbl0 = "선택 2개 모두"
-    primary_total = sum(1 for item in evaluated if item["all_selected_ok"])
+    lbl0 = "3일연속 2개 모두"
+    primary_total = sum(1 for item in three_day_qualified if item["all_selected_ok"])
 else:
-    lbl0 = "전체 종목"
-    primary_total = sum(1 for item in evaluated if item["matched_count"] >= 1)
+    lbl0 = "3일연속 전체 종목"
+    primary_total = len(three_day_qualified)
 
 st.markdown('<div class="summary-row">', unsafe_allow_html=True)
 c1, c2, c3 = st.columns(3)
@@ -719,7 +723,7 @@ with c1:
         st.rerun()
 with c2:
     if st.button(
-        f"2개 이상 순매수\n{double_total:,}",
+        f"3일연속 2개 이상\n{double_total:,}",
         key="btn_card_2",
         type="primary" if st.session_state.match_count == 2 else "secondary",
         use_container_width=True,
@@ -728,7 +732,7 @@ with c2:
         st.rerun()
 with c3:
     if st.button(
-        f"3개 모두 순매수\n{triple_total:,}",
+        f"3일연속 3개 모두\n{triple_total:,}",
         key="btn_card_3",
         type="primary" if st.session_state.match_count == 3 else "secondary",
         use_container_width=True,
@@ -738,24 +742,24 @@ with c3:
 st.markdown("</div>", unsafe_allow_html=True)
 
 active_rows = []
-for item in evaluated:
+for item in three_day_qualified:
     if st.session_state.match_count == 2:
-        matched_ok = item["matched_count"] >= 2
+        matched_ok = item["qual_count"] >= 2
     elif st.session_state.match_count == 3:
-        matched_ok = item["matched_count"] == 3
+        matched_ok = item["qual_count"] == 3
     else:
-        matched_ok = item["all_selected_ok"] if len(selected_investors) == 2 else (item["matched_count"] >= 1)
+        matched_ok = item["all_selected_ok"] if len(selected_investors) == 2 else True
 
     if not matched_ok:
         continue
 
     s = item["stock"]
-    matched = item["matched"]
+    q_inv = item["qualified"]
     total_qty = 0.0
     total_amt = 0.0
     max_streak = 0
 
-    for inv in matched:
+    for inv in q_inv:
         row = s["latest_rows"].get(inv, {})
         total_qty += to_number(row.get("net_quantity")) or 0.0
         total_amt += to_number(row.get("net_amount")) or 0.0
@@ -772,8 +776,8 @@ for item in evaluated:
             "change": float(s["change"]) if s["change"] is not None else 0.0,
             "change_rate": float(s["change_rate"]) if s["change_rate"] is not None else 0.0,
             "price_source": s["price_source"],
-            "matched": matched,
-            "matched_count": len(matched),
+            "matched": q_inv,
+            "matched_count": len(q_inv),
             "net_quantity": float(total_qty),
             "net_amount": float(total_amt),
             "max_streak": int(max_streak),
@@ -791,10 +795,11 @@ for item in evaluated:
 sort_options = {
     "net_amount": "순매수 금액순",
     "net_quantity": "순매수 수량순",
+    "max_streak": "연속 순매수일순",
     "change_rate": "등락률순",
     "close": "현재가순",
     "name": "종목명순",
-    "matched_count": "순매수 투자자 수",
+    "matched_count": "3일연속 매수자 수",
     "last_date": "거래일순",
 }
 sc1, sc2, sc3, sc4 = st.columns([2.0, 1.0, 1.0, 1.2])
@@ -838,14 +843,14 @@ active_rows.sort(
 limit_map = {"100개": 100, "300개": 300, "500개": 500, "전체": len(active_rows)}
 visible_rows = active_rows[: limit_map[row_limit_label]]
 
-st.caption(f"총 **{len(active_rows):,}개** 종목 (열 헤더 클릭 시 즉시 오름/내림 정렬 · 금액/수량 위 마우스/터치 시 상세 수치 표시)")
+st.caption(f"3일 연속 순매수 일치 종목: **{len(active_rows):,}개** (열 헤더 클릭 시 즉시 오름/내림 정렬 · 금액/수량 위 마우스/터치 시 상세 수치 표시)")
 
 # ==========================================
 # HTS 데스크탑 테이블 / 모바일 카드 렌더링
 # ==========================================
 
 if not visible_rows:
-    st.info("선택한 조건에 맞는 종목이 없습니다.")
+    st.info("3일 연속 순매수 조건에 맞는 종목이 없습니다.")
 else:
     table_rows_html = []
     mobile_cards_html = []
@@ -871,8 +876,7 @@ else:
         badge_items = []
         for inv in r["matched"]:
             st_cnt = r["streaks"].get(inv, 0)
-            b_lbl = f"{inv} ({st_cnt}일)" if st_cnt >= 2 else inv
-            badge_items.append(f'<span class="badge">{html.escape(b_lbl)}</span>')
+            badge_items.append(f'<span class="badge">{html.escape(f"{inv} {st_cnt}일")}</span>')
         badges_html = "".join(badge_items) if badge_items else "-"
 
         table_rows_html.append(
@@ -923,7 +927,7 @@ else:
                 <div class="stock-card-change {chg_cls}">{chg_text}</div>
                 <div class="stock-card-chart">{r['svg_html']}</div>
                 <div class="stock-card-info">
-                    <div class="info-item"><small>순매수 투자자</small><strong>{badges_html}</strong></div>
+                    <div class="info-item"><small>3일연속 매수자</small><strong>{badges_html}</strong></div>
                     <div class="info-item"><small>순매수 수량</small><strong class="positive" title="{exact_qty_title}">{qty_text}</strong></div>
                     <div class="info-item"><small>순매수 금액</small><strong class="positive" title="{exact_amt_title}">{amt_text}</strong></div>
                     <div class="info-item"><small>최근 거래일</small><strong>{date_esc}</strong></div>
@@ -949,7 +953,7 @@ else:
                         <th data-col="none">최근 1개월</th>
                         <th data-col="close" data-type="num">현재가 <span class="sort-arrow">↕</span></th>
                         <th data-col="rate" data-type="num">등락률 <span class="sort-arrow">↕</span></th>
-                        <th data-col="matched" data-type="num">순매수 투자자 <span class="sort-arrow">↕</span></th>
+                        <th data-col="matched" data-type="num">3일연속 매수자 <span class="sort-arrow">↕</span></th>
                         <th data-col="qty" data-type="num">순매수 수량 <span class="sort-arrow">↕</span></th>
                         <th data-col="amount" data-type="num">순매수 금액 <span class="sort-arrow">↕</span></th>
                         <th data-col="date" data-type="str">거래일 <span class="sort-arrow">↕</span></th>
