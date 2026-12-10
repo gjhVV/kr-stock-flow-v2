@@ -1,11 +1,12 @@
+import html
 import json
 import math
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
-import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 
 from config import (
     APP_ICON,
@@ -17,9 +18,9 @@ from config import (
 
 
 st.set_page_config(
-    page_title="순매수 랭킹 | 모바일 HTS",
+    page_title="투자자별 순매수 랭킹 | HTS",
     page_icon=APP_ICON or "📈",
-    layout="centered",
+    layout="wide",
     initial_sidebar_state="collapsed",
 )
 
@@ -32,59 +33,56 @@ st.markdown(
 }
 .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
     background-color: #f3f6fa !important;
-    color: #1e293b !important;
+    color: #202b3c !important;
 }
 .block-container {
-    max-width: 720px;
-    padding: 0.75rem 0.75rem 3rem;
+    max-width: 1680px;
+    padding: 1rem 1.25rem 2.5rem;
 }
 header[data-testid="stHeader"] {
     background: transparent !important;
 }
 
-/* 다크모드에서도 모든 입력창·버튼·선택박스를 밝은 흰색 계열로 강제 고정 */
+/* 다크모드에서도 입력창·버튼·선택박스 밝은 라이트 스타일 강제 */
 div[data-testid="stTextInput"] input {
     background-color: #ffffff !important;
     color: #0f172a !important;
-    border: 1px solid #cbd5e1 !important;
-    border-radius: 10px !important;
+    border: 1px solid #dce3ec !important;
+    border-radius: 8px !important;
     min-height: 42px !important;
     -webkit-text-fill-color: #0f172a !important;
 }
 div[data-testid="stTextInput"] input::placeholder {
-    color: #94a3b8 !important;
-    -webkit-text-fill-color: #94a3b8 !important;
+    color: #8994a5 !important;
+    -webkit-text-fill-color: #8994a5 !important;
 }
 
 div[data-baseweb="select"] > div {
     background-color: #ffffff !important;
     color: #0f172a !important;
-    border: 1px solid #cbd5e1 !important;
-    border-radius: 10px !important;
-    min-height: 42px !important;
+    border: 1px solid #dce3ec !important;
+    border-radius: 8px !important;
+    min-height: 40px !important;
 }
 div[data-baseweb="select"] span, div[data-baseweb="select"] div {
     color: #0f172a !important;
 }
-ul[data-baseweb="menu"] {
-    background-color: #ffffff !important;
-}
-ul[data-baseweb="menu"] li {
+ul[data-baseweb="menu"], ul[data-baseweb="menu"] li {
     background-color: #ffffff !important;
     color: #0f172a !important;
 }
 
 .stButton > button {
     background-color: #ffffff !important;
-    color: #1e293b !important;
-    border: 1px solid #cbd5e1 !important;
+    color: #202b3c !important;
+    border: 1px solid #dce3ec !important;
     min-height: 42px !important;
-    border-radius: 10px !important;
+    border-radius: 8px !important;
     font-weight: 700 !important;
     font-size: 13px !important;
 }
-.stButton > button:hover, .stButton > button:focus {
-    background-color: #eff6ff !important;
+.stButton > button:hover {
+    background-color: #edf4ff !important;
     color: #1769e0 !important;
     border-color: #1769e0 !important;
 }
@@ -95,160 +93,41 @@ ul[data-baseweb="menu"] li {
 }
 
 div[data-testid="stCheckbox"] label,
+div[data-testid="stCheckbox"] label p,
 div[data-testid="stRadio"] label,
-div[data-testid="stToggle"] label {
-    color: #1e293b !important;
+div[data-testid="stRadio"] label p,
+div[data-testid="stToggle"] label,
+div[data-testid="stToggle"] label p {
+    color: #202b3c !important;
     font-weight: 700 !important;
 }
-div[data-testid="stRadio"] label p,
-div[data-testid="stCheckbox"] label p,
-div[data-testid="stToggle"] label p {
-    color: #1e293b !important;
-}
 
-.m-header {
+.hts-top-header {
     background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 14px;
-    padding: 14px 16px;
-    margin-bottom: 10px;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
-}
-.m-title {
-    font-size: 20px;
-    font-weight: 800;
-    letter-spacing: -0.5px;
-    color: #0f172a;
-    margin: 0;
-}
-.m-sub {
-    font-size: 11px;
-    color: #64748b;
-    margin-top: 4px;
-}
-.stock-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 14px;
-    padding: 14px 15px;
-    margin-bottom: 8px;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
-}
-.card-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 8px;
-}
-.card-rank {
-    display: inline-block;
-    background: #eef2ff;
-    color: #1d4ed8;
-    font-weight: 800;
-    font-size: 11px;
-    padding: 2px 7px;
-    border-radius: 6px;
-    margin-right: 6px;
-}
-.card-name {
-    font-size: 16px;
-    font-weight: 800;
-    color: #0f172a;
-    text-decoration: none;
-}
-.card-meta {
-    font-size: 11px;
-    color: #64748b;
-    margin-top: 3px;
-}
-.card-price-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    margin-top: 10px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid #f1f5f9;
-}
-.card-price {
-    font-size: 21px;
-    font-weight: 800;
-    color: #0f172a;
-    font-variant-numeric: tabular-nums;
-}
-.pos-val {
-    color: #e53935;
-    font-weight: 700;
-}
-.neg-val {
-    color: #2563eb;
-    font-weight: 700;
-}
-.flat-val {
-    color: #64748b;
-    font-weight: 700;
-}
-.pill-row {
-    margin-top: 9px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-}
-.streak-pill {
-    display: inline-block;
-    padding: 3px 8px;
-    border-radius: 6px;
-    background: #fff1f2;
-    color: #e11d48;
-    border: 1px solid #fecdd3;
-    font-size: 11px;
-    font-weight: 800;
-}
-.normal-pill {
-    display: inline-block;
-    padding: 3px 8px;
-    border-radius: 6px;
-    background: #eff6ff;
-    color: #1d4ed8;
-    border: 1px solid #dbeafe;
-    font-size: 11px;
-    font-weight: 700;
-}
-.card-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    margin-top: 10px;
-    background: #f8fafc;
+    border: 1px solid #e5eaf0;
     border-radius: 10px;
-    padding: 9px 11px;
-}
-.grid-label {
-    font-size: 10px;
-    color: #64748b;
-}
-.grid-val {
-    font-size: 13px;
-    font-weight: 800;
-    margin-top: 2px;
-    font-variant-numeric: tabular-nums;
-}
-.card-footer {
+    padding: 16px 20px;
+    margin-bottom: 12px;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-top: 9px;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.hts-top-title {
+    font-size: 21px;
+    font-weight: 800;
+    color: #202b3c;
+    letter-spacing: -0.6px;
+}
+.hts-top-sub {
     font-size: 11px;
-    color: #64748b;
+    color: #8490a2;
+    margin-top: 4px;
 }
-.card-footer a {
-    color: #1769e0;
-    font-weight: 700;
-    text-decoration: none;
-}
-@media (min-width: 900px) {
-    .block-container {
-        max-width: 1150px;
-    }
+.hts-top-meta {
+    font-size: 11px;
+    color: #647084;
 }
 </style>
 """,
@@ -304,7 +183,7 @@ def fmt_kst(value):
         return "-"
     try:
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        return dt.strftime("%m-%d %H:%M")
+        return dt.strftime("%Y. %m. %d. %H:%M:%S")
     except ValueError:
         return str(value)
 
@@ -388,6 +267,40 @@ def calc_streak_from_rows(rows_for_investor):
         else:
             break
     return streak
+
+
+def build_mini_svg(history):
+    if not history or len(history) < 2:
+        return '<div class="chart-empty">차트 없음</div>'
+
+    values = [float(item["close"]) for item in history]
+    first = values[0]
+    last = values[-1]
+    vmin = min(values)
+    vmax = max(values)
+    vrange = (vmax - vmin) or 1.0
+
+    width = 125.0
+    height = 42.0
+    pad = 3.0
+    n = len(values)
+
+    pts = []
+    for idx, val in enumerate(values):
+        x = pad + idx * (width - pad * 2) / (n - 1)
+        y = height - pad - ((val - vmin) / vrange) * (height - pad * 2)
+        pts.append(f"{x:.2f},{y:.2f}")
+
+    color = "#e53935" if last >= first else "#2563eb"
+    d_start = html.escape(history[0]["date"][5:])
+    d_end = html.escape(history[-1]["date"][5:])
+
+    return (
+        f'<svg class="mini-chart" viewBox="0 0 {int(width)} {int(height)}" role="img" aria-label="최근 주가 차트">'
+        f'<polyline points="{" ".join(pts)}" fill="none" stroke="{color}" stroke-width="2" '
+        f'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        f'<span class="chart-date">{d_start} ~ {d_end}</span>'
+    )
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -518,11 +431,11 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
         close_val = item["close"]
         change_val = item["change"]
         rate_val = item["change_rate"]
-        price_source = "종가"
+        price_source = "기존 종가"
 
         if rt:
             close_val = rt["price"]
-            price_source = "현재가"
+            price_source = "수집된 현재가"
             if rt["change"] is not None:
                 change_val = rt["change"]
             elif rt["previous_close"] is not None:
@@ -557,8 +470,9 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
                 "close": close_val,
                 "change": change_val,
                 "change_rate": rate_val,
-                "rank": item["rank"],
+                "rank": int(item["rank"]),
                 "price_history": item["price_history"],
+                "svg_html": build_mini_svg(item["price_history"]),
                 "price_source": price_source,
                 "latest_rows": latest_rows,
                 "streaks": streaks,
@@ -594,49 +508,6 @@ def get_qualified_investors(stock, selected_investors, require_3day):
     return result
 
 
-def build_sparkline(history):
-    if not history or len(history) < 2:
-        return None
-    df_h = pd.DataFrame(history)
-    first = float(df_h.iloc[0]["close"])
-    last = float(df_h.iloc[-1]["close"])
-    color = "#e53935" if last >= first else "#2563eb"
-
-    fig = go.Figure(
-        go.Scatter(
-            x=df_h["date"],
-            y=df_h["close"],
-            mode="lines",
-            line=dict(color=color, width=2.2),
-            fill="tozeroy",
-            fillcolor="rgba(229, 57, 53, 0.07)" if last >= first else "rgba(37, 99, 235, 0.07)",
-            hovertemplate="%{x}: %{y:,.0f}원<extra></extra>",
-        )
-    )
-    fig.update_layout(
-        height=46,
-        margin=dict(l=0, r=0, t=2, b=2),
-        xaxis=dict(visible=False),
-        yaxis=dict(visible=False),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        showlegend=False,
-    )
-    return fig
-
-
-def render_badges_html(stock, qualified):
-    if not qualified:
-        return "-"
-    parts = []
-    for inv in qualified:
-        streak = stock["streaks"].get(inv, 0)
-        cls = "streak-pill" if streak >= 3 else "normal-pill"
-        label = f"🔥 {inv} {streak}일" if streak >= 3 else (f"{inv} {streak}일" if streak == 2 else inv)
-        parts.append(f'<span class="{cls}">{label}</span>')
-    return "".join(parts)
-
-
 # ==========================================
 # 데이터 로딩
 # ==========================================
@@ -653,9 +524,15 @@ stocks, ranking_updated_at, price_updated_at = load_prepared_stocks(r_mtime, p_m
 
 st.markdown(
     f"""
-<div class="m-header">
-    <div class="m-title">📈 투자자별 순매수 랭킹</div>
-    <div class="m-sub">수급 갱신 {fmt_kst(ranking_updated_at)} · 주가 갱신 {fmt_kst(price_updated_at)}</div>
+<div class="hts-top-header">
+    <div>
+        <div class="hts-top-title">📈 투자자별 순매수 랭킹</div>
+        <div class="hts-top-sub">외국인 · 기관 · 개인 수급 분석 시스템 (1/2/3개 매수자 선택 · 3일 연속 순매수)</div>
+    </div>
+    <div class="hts-top-meta">
+        수급 갱신: <b>{html.escape(fmt_kst(ranking_updated_at))}</b> &nbsp;|&nbsp;
+        주가 갱신: <b>{html.escape(fmt_kst(price_updated_at))}</b>
+    </div>
 </div>
 """,
     unsafe_allow_html=True,
@@ -679,50 +556,55 @@ if "sort_key" not in st.session_state:
     st.session_state.sort_key = "net_amount"
 if "sort_desc" not in st.session_state:
     st.session_state.sort_desc = True
-if "display_limit" not in st.session_state:
-    st.session_state.display_limit = 30
 
 # ==========================================
-# 상단 검색 및 필터 컨트롤
+# 필터 영역
 # ==========================================
 
-s_col1, s_col2 = st.columns([3.5, 1])
+s_col1, s_col2 = st.columns([5, 1])
 with s_col1:
     search_query = st.text_input(
         "종목 검색",
-        placeholder="종목명 또는 코드 검색",
+        placeholder="종목명 또는 종목코드 검색",
         label_visibility="collapsed",
     ).strip().lower()
 with s_col2:
-    if st.button("↻ 갱신", use_container_width=True):
+    if st.button("↻ 전체 새로고침", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 
-inv_cols = st.columns(3)
-selected_investors = []
-for idx, inv in enumerate(INVESTORS):
-    if inv_cols[idx].checkbox(inv, value=True, key=f"m_inv_{inv}"):
-        selected_investors.append(inv)
+opt1, opt2, opt3 = st.columns([2.2, 2.0, 1.8])
+with opt1:
+    st.caption("매수자 선택 (1개 · 2개 · 3개 자유 선택)")
+    inv_cols = st.columns(3)
+    selected_investors = []
+    for idx, inv in enumerate(INVESTORS):
+        if inv_cols[idx].checkbox(inv, value=True, key=f"inv_chk_{inv}"):
+            selected_investors.append(inv)
 
-three_day_only = st.toggle(
-    "🔥 각 선택 매수자 3일 연속 순매수만 보기",
-    value=False,
-    key="m_3day_toggle",
-)
+with opt2:
+    st.caption("연속 순매수 조건")
+    three_day_only = st.toggle(
+        "🔥 각 선택 매수자 3일 연속 순매수만 보기",
+        value=False,
+        key="three_day_toggle",
+    )
+
+with opt3:
+    st.caption("시장 선택")
+    market_choice = st.radio(
+        "시장",
+        ["전체"] + list(MARKETS),
+        horizontal=True,
+        label_visibility="collapsed",
+    )
 
 if not selected_investors:
     st.info("매수자를 1개 이상 선택하세요.")
     st.stop()
 
-market_choice = st.radio(
-    "시장",
-    ["전체"] + list(MARKETS),
-    horizontal=True,
-    label_visibility="collapsed",
-)
-
 # ==========================================
-# 조건 필터링 & 집계
+# 집계 및 요약 버튼
 # ==========================================
 
 base_filtered = [
@@ -754,42 +636,39 @@ primary_total = (
 
 prefix = "3일연속 " if three_day_only else ""
 if len(selected_investors) == 1:
-    lbl0 = f"{prefix}선택 1개"
+    lbl0 = f"{prefix}선택 1개 충족"
 elif len(selected_investors) == 2:
-    lbl0 = f"{prefix}2개 모두"
+    lbl0 = f"{prefix}선택 2개 모두 충족"
 else:
-    lbl0 = f"{prefix}선택 해당"
+    lbl0 = f"{prefix}선택 매수자 해당"
 
 c1, c2, c3 = st.columns(3)
 with c1:
     if st.button(
         f"{lbl0} ({primary_total:,}개)",
-        key="m_card_0",
+        key="btn_card_0",
         type="primary" if st.session_state.match_count == 0 else "secondary",
         use_container_width=True,
     ):
         st.session_state.match_count = 0
-        st.session_state.display_limit = 30
         st.rerun()
 with c2:
     if st.button(
-        f"{prefix}2개 이상 ({double_total:,}개)",
-        key="m_card_2",
+        f"{prefix}2개 이상 순매수 ({double_total:,}개)",
+        key="btn_card_2",
         type="primary" if st.session_state.match_count == 2 else "secondary",
         use_container_width=True,
     ):
         st.session_state.match_count = 2
-        st.session_state.display_limit = 30
         st.rerun()
 with c3:
     if st.button(
-        f"{prefix}3개 모두 ({triple_total:,}개)",
-        key="m_card_3",
+        f"{prefix}3개 모두 순매수 ({triple_total:,}개)",
+        key="btn_card_3",
         type="primary" if st.session_state.match_count == 3 else "secondary",
         use_container_width=True,
     ):
         st.session_state.match_count = 3
-        st.session_state.display_limit = 30
         st.rerun()
 
 active_rows = []
@@ -823,24 +702,24 @@ for item in evaluated:
             "code": s["code"],
             "name": s["name"],
             "market": s["market"],
-            "close": s["close"],
-            "change": s["change"] if s["change"] is not None else 0.0,
-            "change_rate": s["change_rate"] if s["change_rate"] is not None else 0.0,
+            "close": float(s["close"]) if s["close"] > 0 else 0.0,
+            "change": float(s["change"]) if s["change"] is not None else 0.0,
+            "change_rate": float(s["change_rate"]) if s["change_rate"] is not None else 0.0,
             "price_source": s["price_source"],
             "matched": qual,
             "matched_count": len(qual),
-            "net_quantity": total_qty,
-            "net_amount": total_amt,
-            "max_streak": max_streak,
-            "display_rank": s["rank"],
+            "net_quantity": float(total_qty),
+            "net_amount": float(total_amt),
+            "max_streak": int(max_streak),
+            "display_rank": int(s["rank"]),
             "last_date": s["last_date"],
-            "price_history": s["price_history"],
-            "stock_obj": s,
+            "svg_html": s["svg_html"],
+            "streaks": s["streaks"],
         }
     )
 
 # ==========================================
-# 정렬 바 (행 순서 + 보기 방식)
+# 정렬 바 (초기 정렬 및 행 수 제어)
 # ==========================================
 
 sort_options = {
@@ -850,13 +729,14 @@ sort_options = {
     "change_rate": "등락률순",
     "close": "현재가순",
     "name": "종목명순",
-    "matched_count": "매수자 수순",
+    "matched_count": "순매수 투자자 수",
+    "display_rank": "원본 순위순",
     "last_date": "거래일순",
 }
-sc1, sc2, sc3 = st.columns([2.2, 1, 1.3])
+sc1, sc2, sc3, sc4 = st.columns([2.2, 1.1, 1.2, 1.5])
 with sc1:
     chosen_sort = st.selectbox(
-        "정렬",
+        "정렬 기준",
         list(sort_options.keys()),
         index=list(sort_options.keys()).index(st.session_state.sort_key),
         format_func=lambda k: sort_options[k],
@@ -864,118 +744,431 @@ with sc1:
     )
     st.session_state.sort_key = chosen_sort
 with sc2:
-    if st.button("↓ 내림" if st.session_state.sort_desc else "↑ 오름", use_container_width=True):
+    if st.button("↓ 내림차순" if st.session_state.sort_desc else "↑ 오름차순", use_container_width=True):
         st.session_state.sort_desc = not st.session_state.sort_desc
         st.rerun()
 with sc3:
-    view_mode = st.selectbox(
-        "보기",
-        ["카드", "표"],
+    row_limit_label = st.selectbox(
+        "표시 행 수",
+        ["100개", "300개", "500개", "전체"],
+        index=1,
         label_visibility="collapsed",
+    )
+with sc4:
+    st.markdown(
+        f"<div style='text-align:right;padding-top:10px;color:#647084;font-size:12px;'><b>{len(active_rows):,}개 종목</b> (열 헤더 클릭 정렬)</div>",
+        unsafe_allow_html=True,
     )
 
 active_rows.sort(
     key=lambda r: (
         str(r.get(st.session_state.sort_key) or "")
-        if st.session_state.sort_key in {"name", "last_date"}
+        if st.session_state.sort_key in {"name", "market", "last_date"}
         else float(to_number(r.get(st.session_state.sort_key)) or 0.0)
     ),
     reverse=st.session_state.sort_desc,
 )
 
-st.caption(f"조건 일치 종목: **{len(active_rows):,}개** (표 보기에서는 열 헤더를 터치해 각 열별 정렬 가능)")
+limit_map = {"100개": 100, "300개": 300, "500개": 500, "전체": len(active_rows)}
+visible_rows = active_rows[: limit_map[row_limit_label]]
 
 # ==========================================
-# 결과 렌더링 (기본 모바일 카드 / 선택 시 열·행 정렬 표)
+# HTS 데스크탑 테이블 + 모바일 카드 반응형 컴포넌트
+# (열 헤더 클릭 시 즉시 오름차순/내림차순 정렬)
 # ==========================================
 
-if not active_rows:
+if not visible_rows:
     st.info("선택한 조건에 맞는 종목이 없습니다.")
-elif view_mode == "카드":
-    visible_rows = active_rows[: st.session_state.display_limit]
-    for idx, r in enumerate(visible_rows, start=1):
-        badges_html = render_badges_html(r["stock_obj"], r["matched"])
-        chg_cls = "pos-val" if r["change"] > 0 else ("neg-val" if r["change"] < 0 else "flat-val")
-        naver_link = f"https://m.stock.naver.com/domestic/stock/{r['code']}/total?domesticStockExchange=KRX"
+else:
+    table_rows_html = []
+    mobile_cards_html = []
 
-        st.markdown(
+    for idx, r in enumerate(visible_rows, start=1):
+        code_esc = html.escape(r["code"])
+        name_esc = html.escape(r["name"])
+        market_esc = html.escape(r["market"])
+        date_esc = html.escape(r["last_date"])
+        source_esc = html.escape(r["price_source"])
+        naver_url = f"https://m.stock.naver.com/domestic/stock/{quote(r['code'])}/total?domesticStockExchange=KRX"
+
+        chg = r["change"]
+        chg_cls = "rise" if chg > 0 else ("fall" if chg < 0 else "flat")
+        chg_text = html.escape(f"{fmt_signed_won(chg)} ({fmt_rate(r['change_rate'])})")
+        rate_text = html.escape(fmt_rate(r["change_rate"]))
+        price_text = html.escape(fmt_money(r["close"]) if r["close"] > 0 else "-")
+        qty_text = html.escape(fmt_qty(r["net_quantity"]))
+        amt_text = html.escape(fmt_money(r["net_amount"]))
+
+        badge_items = []
+        for inv in r["matched"]:
+            st_cnt = r["streaks"].get(inv, 0)
+            b_cls = "badge streak-badge" if st_cnt >= 3 else "badge"
+            b_lbl = f"🔥 {inv} {st_cnt}일" if st_cnt >= 3 else (f"{inv} {st_cnt}일" if st_cnt == 2 else inv)
+            badge_items.append(f'<span class="{b_cls}">{html.escape(b_lbl)}</span>')
+        badges_html = "".join(badge_items) if badge_items else "-"
+
+        table_rows_html.append(
             f"""
-            <div class="stock-card">
-                <div class="card-top">
-                    <div>
-                        <span class="card-rank">{idx}</span>
-                        <a class="card-name" href="{naver_link}" target="_blank">{r['name']}</a>
-                        <div class="card-meta">{r['code']} · {r['market']} · {r['last_date']}</div>
-                    </div>
-                    <span class="normal-pill">{r['price_source']}</span>
-                </div>
-                <div class="card-price-row">
-                    <span class="card-price">{fmt_money(r['close']) if r['close'] > 0 else '주가 없음'}</span>
-                    <span class="{chg_cls}" style="font-size:13px;">{fmt_signed_won(r['change'])} ({fmt_rate(r['change_rate'])})</span>
-                </div>
-                <div class="pill-row">{badges_html}</div>
-                <div class="card-grid">
-                    <div>
-                        <div class="grid-label">순매수 수량</div>
-                        <div class="grid-val pos-val">{fmt_qty(r['net_quantity'])}</div>
-                    </div>
-                    <div>
-                        <div class="grid-label">순매수 금액</div>
-                        <div class="grid-val pos-val">{fmt_money(r['net_amount'])}</div>
-                    </div>
-                </div>
-                <div class="card-footer">
-                    <span>최대 연속 {r['max_streak']}일</span>
-                    <a href="{naver_link}" target="_blank">네이버 증권 →</a>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
+            <tr
+                data-rank="{idx}"
+                data-name="{name_esc}"
+                data-market="{market_esc}"
+                data-close="{r['close']}"
+                data-rate="{r['change_rate']}"
+                data-matched="{r['matched_count']}"
+                data-streak="{r['max_streak']}"
+                data-qty="{r['net_quantity']}"
+                data-amount="{r['net_amount']}"
+                data-date="{date_esc}"
+            >
+                <td class="rank-cell">{idx}</td>
+                <td>
+                    <a href="{naver_url}" target="_blank" rel="noopener noreferrer" class="stock-link">{name_esc}</a>
+                    <span class="stock-code">{code_esc}</span>
+                </td>
+                <td><span class="badge market-badge">{market_esc}</span></td>
+                <td>{r['svg_html']}</td>
+                <td>
+                    <span class="price">{price_text}</span>
+                    <span class="price-change {chg_cls}">{chg_text}</span>
+                    <span class="price-source">{source_esc}</span>
+                </td>
+                <td class="{chg_cls}" style="font-weight:700;">{rate_text}</td>
+                <td style="text-align:left;white-space:normal;">{badges_html}</td>
+                <td class="positive">{qty_text}</td>
+                <td class="positive">{amt_text}</td>
+                <td>{date_esc}</td>
+            </tr>
+            """
         )
 
-        spark = build_sparkline(r["price_history"])
-        if spark is not None:
-            st.plotly_chart(spark, use_container_width=True, config={"displayModeBar": False})
+        mobile_cards_html.append(
+            f"""
+            <article class="stock-card">
+                <div class="stock-card-top">
+                    <div>
+                        <div class="stock-card-name">{idx}. {name_esc}</div>
+                        <div class="stock-card-code">{code_esc} · {market_esc}</div>
+                    </div>
+                    <span class="badge">{source_esc}</span>
+                </div>
+                <div class="stock-card-price">{price_text}</div>
+                <div class="stock-card-change {chg_cls}">{chg_text}</div>
+                <div class="stock-card-chart">{r['svg_html']}</div>
+                <div class="stock-card-info">
+                    <div class="info-item"><small>순매수 투자자</small><strong>{badges_html}</strong></div>
+                    <div class="info-item"><small>순매수 수량</small><strong class="positive">{qty_text}</strong></div>
+                    <div class="info-item"><small>순매수 금액</small><strong class="positive">{amt_text}</strong></div>
+                    <div class="info-item"><small>최근 거래일</small><strong>{date_esc}</strong></div>
+                </div>
+                <div class="stock-card-bottom">
+                    <span>최대 연속 {r['max_streak']}일</span>
+                    <a href="{naver_url}" target="_blank" rel="noopener noreferrer">네이버 증권 보기 →</a>
+                </div>
+            </article>
+            """
+        )
 
-    if len(active_rows) > st.session_state.display_limit:
-        remaining = len(active_rows) - st.session_state.display_limit
-        if st.button(f"더 보기 ({remaining:,}개 남음)", use_container_width=True):
-            st.session_state.display_limit += 30
-            st.rerun()
-else:
-    table_df = pd.DataFrame(
-        [
-            {
-                "순위": idx,
-                "종목명": r["name"],
-                "코드": r["code"],
-                "시장": r["market"],
-                "현재가": round(float(r["close"])) if r["close"] > 0 else 0,
-                "등락률(%)": round(float(r["change_rate"]), 2),
-                "최대연속일": int(r["max_streak"]),
-                "충족매수자": ", ".join(
-                    f"{inv}({r['stock_obj']['streaks'].get(inv, 0)}일)" for inv in r["matched"]
-                ),
-                "순매수수량": round(float(r["net_quantity"])),
-                "순매수금액": round(float(r["net_amount"])),
-                "거래일": r["last_date"],
-                "네이버증권": f"https://m.stock.naver.com/domestic/stock/{r['code']}/total?domesticStockExchange=KRX",
-            }
-            for idx, r in enumerate(active_rows, start=1)
-        ]
-    )
-    st.dataframe(
-        table_df,
-        use_container_width=True,
-        hide_index=True,
-        height=600,
-        column_config={
-            "순위": st.column_config.NumberColumn(format="%d"),
-            "현재가": st.column_config.NumberColumn(format="%d원"),
-            "등락률(%)": st.column_config.NumberColumn(format="%.2f%%"),
-            "최대연속일": st.column_config.NumberColumn(format="%d일"),
-            "순매수수량": st.column_config.NumberColumn(format="%d"),
-            "순매수금액": st.column_config.NumberColumn(format="%d원"),
-            "네이버증권": st.column_config.LinkColumn(display_text="열기"),
-        },
-    )
+    hts_html = f"""
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<style>
+* {{ box-sizing: border-box; }}
+body {{
+    margin: 0;
+    background: #f3f6fa;
+    color: #202b3c;
+    font-family: Arial, "Noto Sans KR", sans-serif;
+    font-size: 13px;
+}}
+.table-wrap {{
+    background: #fff;
+    border: 1px solid #e5eaf0;
+    border-radius: 10px;
+    overflow: auto;
+    max-height: 760px;
+}}
+table {{
+    width: 100%;
+    min-width: 1120px;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 12px;
+}}
+thead th {{
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 13px 10px;
+    background: #f5f7fa;
+    color: #5d697c;
+    text-align: right;
+    white-space: nowrap;
+    border-bottom: 1px solid #dfe5ed;
+    font-weight: 700;
+    cursor: pointer;
+    user-select: none;
+}}
+thead th:first-child, tbody td:first-child,
+thead th:nth-child(2), tbody td:nth-child(2),
+thead th:nth-child(3), tbody td:nth-child(3),
+thead th:nth-child(4), tbody td:nth-child(4) {{
+    text-align: center;
+}}
+thead th:nth-child(7) {{ text-align: left; }}
+thead th:hover, thead th.sort-active {{
+    background: #eaf1fc;
+    color: #1769e0;
+}}
+.sort-arrow {{
+    display: inline-block;
+    margin-left: 3px;
+    font-size: 11px;
+}}
+tbody td {{
+    padding: 12px 10px;
+    border-bottom: 1px solid #edf0f4;
+    text-align: right;
+    white-space: nowrap;
+    background: #fff;
+    font-variant-numeric: tabular-nums;
+}}
+tbody tr:hover td {{ background: #f5f9ff; }}
+.rank-cell {{
+    color: #7a8798;
+    font-weight: 700;
+}}
+.stock-link {{
+    text-decoration: none;
+    color: #202b3c;
+    font-weight: 700;
+    font-size: 13px;
+}}
+.stock-link:hover {{
+    color: #1769e0;
+    text-decoration: underline;
+}}
+.stock-code {{
+    display: block;
+    color: #98a2b3;
+    font-size: 10px;
+    margin-top: 3px;
+}}
+.price {{
+    font-size: 14px;
+    font-weight: 800;
+}}
+.price-change {{
+    display: block;
+    margin-top: 3px;
+    font-size: 10px;
+}}
+.price-source {{
+    display: block;
+    font-size: 9px;
+    color: #98a2b3;
+    margin-top: 2px;
+}}
+.rise {{ color: #e53935; }}
+.fall {{ color: #2563eb; }}
+.flat {{ color: #8490a2; }}
+.positive {{ color: #e53935; font-weight: 700; }}
+.badge {{
+    display: inline-block;
+    padding: 4px 8px;
+    margin: 2px;
+    border-radius: 5px;
+    background: #edf4ff;
+    color: #1769e0;
+    font-size: 10px;
+    font-weight: 700;
+}}
+.streak-badge {{
+    background: #fff0f0;
+    color: #e53935;
+    border: 1px solid #fad2d2;
+}}
+.market-badge {{
+    background: #f0f2f5;
+    color: #657084;
+}}
+.mini-chart {{
+    width: 115px;
+    height: 38px;
+    display: block;
+    margin: auto;
+}}
+.chart-empty {{
+    color: #b0b8c4;
+    font-size: 10px;
+    text-align: center;
+}}
+.chart-date {{
+    display: block;
+    font-size: 9px;
+    color: #a0a9b6;
+    margin-top: 2px;
+    text-align: center;
+}}
+.mobile-stocks {{
+    display: none;
+}}
+.stock-card {{
+    background: #fff;
+    border: 1px solid #e5eaf0;
+    border-radius: 10px;
+    padding: 14px;
+    margin-bottom: 9px;
+}}
+.stock-card-top {{
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+}}
+.stock-card-name {{
+    font-size: 15px;
+    font-weight: 800;
+}}
+.stock-card-code {{
+    font-size: 10px;
+    color: #8490a2;
+    margin-top: 3px;
+}}
+.stock-card-price {{
+    font-size: 22px;
+    font-weight: 800;
+    margin-top: 10px;
+}}
+.stock-card-change {{
+    font-size: 12px;
+    font-weight: 700;
+    margin-top: 3px;
+}}
+.stock-card-chart {{
+    margin: 11px 0;
+    padding: 8px 0;
+    border-top: 1px solid #e5eaf0;
+    border-bottom: 1px solid #e5eaf0;
+}}
+.stock-card-chart .mini-chart {{
+    width: 100%;
+    height: 44px;
+}}
+.stock-card-info {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 10px;
+}}
+.info-item small {{
+    display: block;
+    color: #8490a2;
+    font-size: 10px;
+    margin-bottom: 4px;
+}}
+.info-item strong {{
+    font-size: 12px;
+}}
+.stock-card-bottom {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid #e5eaf0;
+    margin-top: 11px;
+    padding-top: 9px;
+    color: #8490a2;
+    font-size: 10px;
+}}
+.stock-card-bottom a {{
+    color: #1769e0;
+    font-weight: 700;
+    text-decoration: none;
+}}
+@media (max-width: 700px) {{
+    .table-wrap {{ display: none; }}
+    .mobile-stocks {{ display: block; }}
+}}
+</style>
+</head>
+<body>
+
+<div class="table-wrap">
+    <table id="htsTable">
+        <thead>
+            <tr>
+                <th data-col="rank" data-type="num">순위 <span class="sort-arrow">↕</span></th>
+                <th data-col="name" data-type="str">종목명 <span class="sort-arrow">↕</span></th>
+                <th data-col="market" data-type="str">시장 <span class="sort-arrow">↕</span></th>
+                <th data-col="none">최근 1개월</th>
+                <th data-col="close" data-type="num">현재가 <span class="sort-arrow">↕</span></th>
+                <th data-col="rate" data-type="num">등락률 <span class="sort-arrow">↕</span></th>
+                <th data-col="streak" data-type="num">순매수 투자자 <span class="sort-arrow">↕</span></th>
+                <th data-col="qty" data-type="num">순매수 수량 <span class="sort-arrow">↕</span></th>
+                <th data-col="amount" data-type="num">순매수 금액 <span class="sort-arrow">↕</span></th>
+                <th data-col="date" data-type="str">거래일 <span class="sort-arrow">↕</span></th>
+            </tr>
+        </thead>
+        <tbody id="htsTbody">
+            {''.join(table_rows_html)}
+        </tbody>
+    </table>
+</div>
+
+<div class="mobile-stocks">
+    {''.join(mobile_cards_html)}
+</div>
+
+<script>
+(function() {{
+    const tbody = document.getElementById("htsTbody");
+    const headers = document.querySelectorAll("#htsTable thead th[data-col]");
+    let currentCol = "";
+    let currentDir = -1;
+
+    headers.forEach(th => {{
+        const col = th.dataset.col;
+        if (!col || col === "none") return;
+
+        th.addEventListener("click", () => {{
+            if (currentCol === col) {{
+                currentDir *= -1;
+            }} else {{
+                currentCol = col;
+                currentDir = -1;
+            }}
+
+            const type = th.dataset.type || "num";
+            const rows = Array.from(tbody.querySelectorAll("tr"));
+
+            rows.sort((a, b) => {{
+                const av = a.dataset[col] ?? "";
+                const bv = b.dataset[col] ?? "";
+                if (type === "str") {{
+                    return av.localeCompare(bv, "ko", {{ numeric: true }}) * currentDir;
+                }}
+                return (Number(av) - Number(bv)) * currentDir;
+            }});
+
+            rows.forEach((tr, idx) => {{
+                tr.querySelector(".rank-cell").textContent = String(idx + 1);
+                tbody.appendChild(tr);
+            }});
+
+            headers.forEach(h => {{
+                if (h.dataset.col === "none") return;
+                h.classList.toggle("sort-active", h === th);
+                const arrow = h.querySelector(".sort-arrow");
+                if (arrow) {{
+                    arrow.textContent = (h === th) ? (currentDir === -1 ? "▼" : "▲") : "↕";
+                }}
+            }});
+        }});
+    }});
+}})();
+</script>
+</body>
+</html>
+"""
+
+    components.html(hts_html, height=780, scrolling=True)
