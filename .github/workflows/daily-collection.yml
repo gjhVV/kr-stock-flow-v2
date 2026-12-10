@@ -53,7 +53,8 @@ jobs:
 
       - name: Collect stock data (shard ${{ matrix.shard }})
         run: |
-          python collector.py --shard ${{ matrix.shard }} --total-shards ${{ matrix.total_shards }}
+          python -u -m py_compile collector.py naver_client.py config.py
+          python -u collector.py --shard ${{ matrix.shard }} --total-shards ${{ matrix.total_shards }}
 
       - name: Package shard output
         run: |
@@ -65,6 +66,7 @@ jobs:
         with:
           name: stock-shard-${{ matrix.shard }}
           path: shard_out/
+          if-no-files-found: warn
 
   merge_and_commit:
     needs: collect
@@ -97,7 +99,7 @@ jobs:
 
       - name: Merge shard outputs & validate
         run: |
-          python - <<'EOF'
+          python -u - <<'EOF'
           import json
           from pathlib import Path
           from datetime import datetime
@@ -162,7 +164,7 @@ jobs:
           )
           print(f"Merged ranking rows: {len(ranking_rows)}, prices: {len(prices_map)}")
           EOF
-          python data_validator.py
+          python -u data_validator.py
 
       - name: Update data cache
         uses: actions/cache@v4
