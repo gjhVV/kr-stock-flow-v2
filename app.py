@@ -123,7 +123,7 @@ div[data-baseweb="radio"] input:checked + div {
     border: 1.5px solid #1769e0 !important;
 }
 
-/* 모바일에서도 가로 3열 버튼 줄바꿈 방지 */
+/* 모바일(폴더폰 접힘 등 768px 이하)에서도 가로 버튼 줄바꿈 방지 */
 @media (max-width: 768px) {
     div[data-testid="stHorizontalBlock"] {
         flex-wrap: nowrap !important;
@@ -654,7 +654,7 @@ with s_col2:
         st.rerun()
 
 # ==========================================
-# 매수자 선택 (시장 선택처럼 한 줄 가로 배치 · 1/2/3개 자유 선택)
+# 매수자 선택 (1/2/3개 자유 선택) & 시장 선택
 # ==========================================
 
 st.markdown('<div class="section-label">매수자 선택 (1개 · 2개 · 3개 자유 선택)</div>', unsafe_allow_html=True)
@@ -799,7 +799,7 @@ for item in three_day_qualified:
     )
 
 # ==========================================
-# 정렬 바 & 보기 전환
+# 정렬 바 (표시 방식 선택 버튼 제거 -> 화면 폭 기준 자동 전환)
 # ==========================================
 
 sort_options = {
@@ -812,7 +812,7 @@ sort_options = {
     "matched_count": "매수자 수순",
     "last_date": "거래일순",
 }
-sc1, sc2, sc3, sc4 = st.columns([2.0, 1.0, 1.0, 1.2])
+sc1, sc2, sc3 = st.columns([2.2, 1.0, 1.0])
 with sc1:
     chosen_sort = st.selectbox(
         "정렬 기준",
@@ -833,13 +833,6 @@ with sc3:
         index=1,
         label_visibility="collapsed",
     )
-with sc4:
-    display_style = st.selectbox(
-        "화면 형식",
-        ["데스크탑 표", "모바일 카드"],
-        index=0,
-        label_visibility="collapsed",
-    )
 
 active_rows.sort(
     key=lambda r: (
@@ -853,10 +846,10 @@ active_rows.sort(
 limit_map = {"100개": 100, "300개": 300, "500개": 500, "전체": len(active_rows)}
 visible_rows = active_rows[: limit_map[row_limit_label]]
 
-st.caption(f"3일 연속 순매수 일치 종목: **{len(active_rows):,}개** (열 헤더 클릭 시 즉시 오름/내림 정렬 · 금액/수량 위 마우스/터치 시 상세 수치 표시)")
+st.caption(f"3일 연속 순매수 일치 종목: **{len(active_rows):,}개** (큰 화면: 표 · 접은/작은 화면: 카드 자동 전환)")
 
 # ==========================================
-# HTS 데스크탑 테이블 / 모바일 카드 렌더링
+# 화면 폭 자동 전환 (큰 화면: 데스크탑 표 / 좁은 화면: 모바일 카드)
 # ==========================================
 
 if not visible_rows:
@@ -950,35 +943,6 @@ else:
             """
         )
 
-    is_table_mode = display_style == "데스크탑 표"
-    body_content = (
-        f"""
-        <div class="table-wrap">
-            <table id="htsTable">
-                <thead>
-                    <tr>
-                        <th data-col="rank" data-type="num">순위 <span class="sort-arrow">↕</span></th>
-                        <th data-col="name" data-type="str">종목명 <span class="sort-arrow">↕</span></th>
-                        <th data-col="market" data-type="str">시장 <span class="sort-arrow">↕</span></th>
-                        <th data-col="none">최근 1개월</th>
-                        <th data-col="close" data-type="num">현재가 <span class="sort-arrow">↕</span></th>
-                        <th data-col="rate" data-type="num">등락률 <span class="sort-arrow">↕</span></th>
-                        <th data-col="matched" data-type="num">3일연속 매수자 <span class="sort-arrow">↕</span></th>
-                        <th data-col="qty" data-type="num">순매수 수량 <span class="sort-arrow">↕</span></th>
-                        <th data-col="amount" data-type="num">순매수 금액 <span class="sort-arrow">↕</span></th>
-                        <th data-col="date" data-type="str">거래일 <span class="sort-arrow">↕</span></th>
-                    </tr>
-                </thead>
-                <tbody id="htsTbody">
-                    {''.join(table_rows_html)}
-                </tbody>
-            </table>
-        </div>
-        """
-        if is_table_mode
-        else f'<div class="mobile-stocks">{"".join(mobile_cards_html)}</div>'
-    )
-
     hts_html = f"""
 <!DOCTYPE html>
 <html lang="ko">
@@ -995,12 +959,27 @@ body {{
     font-size: 13px;
 }}
 .table-wrap {{
+    display: block;
     background: #ffffff;
     border: 1px solid #e5eaf0;
     border-radius: 10px;
     overflow: auto;
     max-height: 760px;
 }}
+.mobile-stocks {{
+    display: none;
+}}
+
+/* 폴더폰 접힘 등 좁은 화면(<= 768px): 모바일 카드 표시, 데스크탑 표 숨김 */
+@media (max-width: 768px) {{
+    .table-wrap {{
+        display: none;
+    }}
+    .mobile-stocks {{
+        display: block;
+    }}
+}}
+
 table {{
     width: 100%;
     min-width: 1060px;
@@ -1118,9 +1097,6 @@ tbody tr:hover td {{ background: #f5f9ff; }}
     margin-top: 2px;
     text-align: center;
 }}
-.mobile-stocks {{
-    display: block;
-}}
 .stock-card {{
     background: #ffffff;
     border: 1px solid #e5eaf0;
@@ -1194,7 +1170,30 @@ tbody tr:hover td {{ background: #f5f9ff; }}
 </style>
 </head>
 <body>
-{body_content}
+<div class="table-wrap">
+    <table id="htsTable">
+        <thead>
+            <tr>
+                <th data-col="rank" data-type="num">순위 <span class="sort-arrow">↕</span></th>
+                <th data-col="name" data-type="str">종목명 <span class="sort-arrow">↕</span></th>
+                <th data-col="market" data-type="str">시장 <span class="sort-arrow">↕</span></th>
+                <th data-col="none">최근 1개월</th>
+                <th data-col="close" data-type="num">현재가 <span class="sort-arrow">↕</span></th>
+                <th data-col="rate" data-type="num">등락률 <span class="sort-arrow">↕</span></th>
+                <th data-col="matched" data-type="num">3일연속 매수자 <span class="sort-arrow">↕</span></th>
+                <th data-col="qty" data-type="num">순매수 수량 <span class="sort-arrow">↕</span></th>
+                <th data-col="amount" data-type="num">순매수 금액 <span class="sort-arrow">↕</span></th>
+                <th data-col="date" data-type="str">거래일 <span class="sort-arrow">↕</span></th>
+            </tr>
+        </thead>
+        <tbody id="htsTbody">
+            {''.join(table_rows_html)}
+        </tbody>
+    </table>
+</div>
+<div class="mobile-stocks">
+    {''.join(mobile_cards_html)}
+</div>
 <script>
 (function() {{
     const tbody = document.getElementById("htsTbody");
