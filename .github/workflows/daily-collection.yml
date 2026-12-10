@@ -100,24 +100,34 @@ jobs:
           from config import STOCK_LIST_FILE, RANKING_FILE, PRICE_HISTORY_FILE
           from utils import now_korea
 
+          def safe_load_json(path: Path) -> dict:
+              if not path.exists():
+                  return {}
+              try:
+                  data = json.loads(path.read_text(encoding="utf-8"))
+                  return data if isinstance(data, dict) else {}
+              except Exception as err:
+                  print(f"Warning: skip corrupted {path}: {err}")
+                  return {}
+
           shards_dir = Path("shards_tmp")
           ranking_map = {}
           prices_map = {}
           stock_list_data = None
 
-          if RANKING_FILE.exists():
-              old_ranking = json.loads(RANKING_FILE.read_text(encoding="utf-8"))
-              for row in (old_ranking.get("rows") or old_ranking.get("stocks") or []):
-                  if isinstance(row, dict) and row.get("code") and row.get("investor") and row.get("date"):
-                      ranking_map[(row["code"], row["investor"], row["date"])] = row
+          old_ranking = safe_load_json(RANKING_FILE)
+          for row in (old_ranking.get("rows") or old_ranking.get("stocks") or []):
+              if isinstance(row, dict) and row.get("code") and row.get("investor") and row.get("date"):
+                  ranking_map[(row["code"], row["investor"], row["date"])] = row
 
-          if PRICE_HISTORY_FILE.exists():
-              old_prices = json.loads(PRICE_HISTORY_FILE.read_text(encoding="utf-8"))
-              if isinstance(old_prices.get("stocks"), dict):
-                  prices_map.update(old_prices["stocks"])
+          old_prices = safe_load_json(PRICE_HISTORY_FILE)
+          if isinstance(old_prices.get("stocks"), dict):
+              prices_map.update(old_prices["stocks"])
 
           for p in sorted(shards_dir.rglob("*.json")):
-              payload = json.loads(p.read_text(encoding="utf-8"))
+              payload = safe_load_json(p)
+              if not payload:
+                  continue
               if p.name == "stock_list.json" and stock_list_data is None:
                   stock_list_data = payload
               elif "ranking" in p.name:
@@ -132,13 +142,14 @@ jobs:
           merged_rows = [ranking_map[k] for k in sorted(ranking_map)]
           updated_at = now_korea().isoformat(timespec="seconds")
 
-          STOCK_LIST_FILE.parent.mkdir(parents=True, exist_ok=True)
           if stock_list_data is not None:
+              STOCK_LIST_FILE.parent.mkdir(parents=True, exist_ok=True)
               STOCK_LIST_FILE.write_text(
                   json.dumps(stock_list_data, ensure_ascii=False, separators=(",", ":")),
                   encoding="utf-8",
               )
 
+          RANKING_FILE.parent.mkdir(parents=True, exist_ok=True)
           RANKING_FILE.write_text(
               json.dumps(
                   {
@@ -153,6 +164,7 @@ jobs:
               encoding="utf-8",
           )
 
+          PRICE_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
           PRICE_HISTORY_FILE.write_text(
               json.dumps(
                   {
