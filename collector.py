@@ -39,8 +39,8 @@ INITIAL_WORKERS = int(os.getenv("AUTO_WORKERS_INIT", "10"))
 MIN_WORKERS = int(os.getenv("AUTO_WORKERS_MIN", "2"))
 MAX_WORKERS_LIMIT = int(os.getenv("AUTO_WORKERS_MAX", "16"))
 
-BASE_DELAY = float(os.getenv("AUTO_BASE_DELAY", str(min(max(REQUEST_DELAY, 0.04), 0.12))))
-MIN_DELAY = float(os.getenv("AUTO_MIN_DELAY", "0.03"))
+BASE_DELAY = float(os.getenv("AUTO_BASE_DELAY", str(min(max(REQUEST_DELAY, 0.05), 0.12))))
+MIN_DELAY = float(os.getenv("AUTO_MIN_DELAY", "0.04"))
 MAX_DELAY = float(os.getenv("AUTO_MAX_DELAY", "1.00"))
 
 WINDOW_SIZE = int(os.getenv("AUTO_WINDOW_SIZE", "100"))
@@ -105,7 +105,6 @@ class AdaptiveRateController:
             if throttled:
                 self.throttle_hits += 1
 
-            # 429/차단 징후가 보이면 즉시 감속
             if throttled:
                 old_workers = self.current_workers
                 old_delay = self.current_delay
@@ -292,7 +291,7 @@ def normalize_investor(value):
 def collect_investor_rows(stock, trend):
     rows = []
     if not isinstance(trend, list):
-        raise ValueError("투자자 데이터 배열 오류")
+        raise ValueError(f"투자자 데이터 배열 오류 (type={type(trend).__name__})")
 
     for item in trend:
         if not isinstance(item, dict):
@@ -375,7 +374,9 @@ def _fetch_investor(stock, controller: AdaptiveRateController):
             trend = get_investor_data(code)
             rows = collect_investor_rows(stock, trend)
             if not rows:
-                raise ValueError("유효한 투자자 데이터가 없습니다.")
+                raise ValueError(
+                    f"유효한 투자자 데이터가 없습니다. (raw_len={len(trend) if isinstance(trend, list) else 'non-list'}, INVESTORS={INVESTORS})"
+                )
             return rows, None
         except Exception as error:
             last_error = error
@@ -468,7 +469,7 @@ def merge_prices(old_payload, new_results):
 
 
 # ==========================================
-# 전체 종목 수집 (청크 단위 자동 조절 풀)
+# 전체 종목 수집
 # ==========================================
 
 def collect_all_stocks(
@@ -477,7 +478,7 @@ def collect_all_stocks(
     total_shards: int = 1,
     skip_universe_update: bool = False,
 ):
-    all_stocks = ensure_stock_universe(skip_update=skip_universe_update)
+    all_stocks = ensure_stock_universe(skip_update=skip_update)
     stocks = filter_shard_stocks(all_stocks, shard=shard, total_shards=total_shards)
 
     if not stocks:
@@ -500,12 +501,11 @@ def collect_all_stocks(
     results = []
     success_count = 0
     failure_count = 0
+    logged_err_samples = 0
     start_time = time.monotonic()
     total = len(stocks)
     processed = 0
 
-    # 배치 단위로 돌면서 매 배치마다 자동 조절된 workers 반영
-    batch_size = max(controller.current_workers * 6, 40)
     idx = 0
 
     while idx < total:
@@ -530,6 +530,21 @@ def collect_all_stocks(
                         success_count += 1
                     else:
                         failure_count += 1
+
+                    if (
+                        (item["investor_error"] is not None or item["price_error"] is not None)
+                        and logged_err_samples < 5
+                    ):
+                        logged_err_samples += 1
+                        logger.warning(
+                            "[진단샘플 %s/%s] %s %s | investor_err=%r | price_err=%r",
+                            logged_err_samples,
+                            5,
+                            stock["code"],
+                            stock["name"],
+                            item["investor_error"],
+                            item["price_error"],
+                        )
 
                     if processed % 250 == 0 or processed == total or not item["success"]:
                         logger.info(
@@ -572,10 +587,14 @@ def collect_all_stocks(
     fresh_price_count = sum(item["price"] is not None for item in results)
 
     if fresh_ranking_count == 0:
-        raise RuntimeError("신규 투자자 데이터가 없습니다.")
+        logger.warning(
+            "신규 투자자 데이터가 0건입니다. 기존 데이터(%s행) 및 주가 데이터(%s종목)를 기준으로 진행합니다.",
+            len(ranking_rows),
+            len(price_data),
+        )
 
-    if not ranking_rows:
-        raise RuntimeError("저장할 투자자 데이터가 없습니다.")
+    if not ranking_rows and not price_data:
+        raise RuntimeError("저장할 투자자 및 주가 데이터가 없습니다.")
 
     return {
         "ranking": ranking_rows,
