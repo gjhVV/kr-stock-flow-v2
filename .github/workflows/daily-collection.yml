@@ -36,6 +36,9 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run stock flow collector
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
         run: |
           python collector.py
 
