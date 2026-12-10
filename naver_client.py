@@ -194,4 +194,28 @@ def get_latest_price(code, delay: float | None = 0.0):
             if previous["close"] > 0
             else None
         ),
-        "date": latest["
+        "date": latest["date"],
+        "price_history": history,
+    }
+
+
+def test_connection(code="005930"):
+    return {
+        "investor_count": len(get_investor_data(code)),
+        "price": get_latest_price(code),
+    }
+
+
+def close_session():
+    session = getattr(_thread_local, "session", None)
+    if session:
+        session.close()
+        del _thread_local.session
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    try:
+        print(test_connection())
+    finally:
+        close_session()
