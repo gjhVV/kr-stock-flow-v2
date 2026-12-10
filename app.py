@@ -15,6 +15,28 @@ from config import (
     PRICE_HISTORY_FILE,
     RANKING_FILE,
 )
+from kis_realtime import (
+    fetch_quotes_batch,
+    has_kis_credentials,
+    is_krx_market_open,
+)
+
+# ==========================================
+# 장중 실시간 현재가 경량 응답 엔드포인트
+# ==========================================
+if st.query_params.get("rt_quotes") == "1":
+    raw_codes = str(st.query_params.get("codes", ""))
+    code_list = [c.strip() for c in raw_codes.split(",") if c.strip()][:10]
+    quotes_payload = (
+        fetch_quotes_batch(code_list, delay_sec=0.07)
+        if (code_list and has_kis_credentials() and is_krx_market_open())
+        else {}
+    )
+    st.markdown(
+        f'<script id="rt-quote-payload" type="application/json">{json.dumps(quotes_payload, ensure_ascii=False)}</script>',
+        unsafe_allow_html=True,
+    )
+    st.stop()
 
 
 st.set_page_config(
@@ -589,12 +611,21 @@ rt_mtime = rt_path.stat().st_mtime_ns if rt_path.exists() else 0
 
 stocks, ranking_updated_at, price_updated_at = load_prepared_stocks(r_mtime, p_mtime, rt_mtime)
 
+market_open = is_krx_market_open()
+kis_ready = has_kis_credentials()
+rt_mode_active = market_open and kis_ready
+rt_status_text = (
+    "장중 실시간(상위10→스크롤순차)"
+    if rt_mode_active
+    else ("장외 종가 기준" if not market_open else "KIS 키 미설정")
+)
+
 st.markdown(
     f"""
 <div class="hts-top-header">
     <div>
         <div class="hts-top-title">📈 투자자별 순매수 랭킹</div>
-        <div class="hts-top-sub">3일 연속 순매수 기준 · 매수자 자유 선택 및 중복 구분</div>
+        <div class="hts-top-sub">3일 연속 순매수 기준 · 매수자 자유 선택 및 중복 구분 · {html.escape(rt_status_text)}</div>
     </div>
     <div class="hts-top-meta">
         수급 <b>{html.escape(fmt_kst(ranking_updated_at))}</b> &nbsp;|&nbsp;
@@ -886,6 +917,7 @@ else:
         table_rows_html.append(
             f"""
             <tr
+                data-code="{code_esc}"
                 data-rank="{idx}"
                 data-name="{name_esc}"
                 data-market="{market_esc}"
@@ -904,11 +936,11 @@ else:
                 <td><span class="badge market-badge">{market_esc}</span></td>
                 <td>{r['svg_html']}</td>
                 <td>
-                    <span class="price">{price_text}</span>
-                    <span class="price-change {chg_cls}">{chg_text}</span>
-                    <span class="price-source">{source_esc}</span>
+                    <span class="price js-price">{price_text}</span>
+                    <span class="price-change {chg_cls} js-change">{chg_text}</span>
+                    <span class="price-source js-price-badge">{source_esc}</span>
                 </td>
-                <td class="{chg_cls}" style="font-weight:700;">{rate_text}</td>
+                <td class="{chg_cls} js-rate" style="font-weight:700;">{rate_text}</td>
                 <td style="text-align:left;white-space:normal;">{badges_html}</td>
                 <td class="positive" title="{exact_qty_title}">{qty_text}</td>
                 <td class="positive" title="{exact_amt_title}">{amt_text}</td>
@@ -919,16 +951,16 @@ else:
 
         mobile_cards_html.append(
             f"""
-            <article class="stock-card">
+            <article class="stock-card" data-code="{code_esc}">
                 <div class="stock-card-top">
                     <div>
                         <div class="stock-card-name">{idx}. {name_esc}</div>
                         <div class="stock-card-code">{code_esc} · {market_esc}</div>
                     </div>
-                    <span class="badge">{source_esc}</span>
+                    <span class="badge js-price-badge">{source_esc}</span>
                 </div>
-                <div class="stock-card-price">{price_text}</div>
-                <div class="stock-card-change {chg_cls}">{chg_text}</div>
+                <div class="stock-card-price js-price">{price_text}</div>
+                <div class="stock-card-change {chg_cls} js-change">{chg_text}</div>
                 <div class="stock-card-chart">{r['svg_html']}</div>
                 <div class="stock-card-info">
                     <div class="info-item"><small>3일연속 매수자</small><strong>{badges_html}</strong></div>
@@ -943,6 +975,8 @@ else:
             </article>
             """
         )
+
+    is_rt_js = "true" if rt_mode_active else "false"
 
     hts_html = f"""
 <!DOCTYPE html>
@@ -1051,6 +1085,10 @@ tbody tr:hover td {{ background: #f5f9ff; }}
     font-size: 9px;
     color: #98a2b3;
     margin-top: 2px;
+}}
+.price-source.live {{
+    color: #1769e0;
+    font-weight: 700;
 }}
 .rise {{ color: #e53935; }}
 .fall {{ color: #2563eb; }}
@@ -1215,50 +1253,197 @@ tbody tr:hover td {{ background: #f5f9ff; }}
     }} catch (e) {{}}
 
     const tbody = document.getElementById("htsTbody");
-    if (!tbody) return;
-    const headers = document.querySelectorAll("#htsTable thead th[data-col]");
-    let currentCol = "";
-    let currentDir = -1;
+    if (tbody) {{
+        const headers = document.querySelectorAll("#htsTable thead th[data-col]");
+        let currentCol = "";
+        let currentDir = -1;
 
-    headers.forEach(th => {{
-        const col = th.dataset.col;
-        if (!col || col === "none") return;
+        headers.forEach(th => {{
+            const col = th.dataset.col;
+            if (!col || col === "none") return;
 
-        th.addEventListener("click", () => {{
-            if (currentCol === col) {{
-                currentDir *= -1;
-            }} else {{
-                currentCol = col;
-                currentDir = -1;
-            }}
-
-            const type = th.dataset.type || "num";
-            const rows = Array.from(tbody.querySelectorAll("tr"));
-
-            rows.sort((a, b) => {{
-                const av = a.dataset[col] ?? "";
-                const bv = b.dataset[col] ?? "";
-                if (type === "str") {{
-                    return av.localeCompare(bv, "ko", {{ numeric: true }}) * currentDir;
+            th.addEventListener("click", () => {{
+                if (currentCol === col) {{
+                    currentDir *= -1;
+                }} else {{
+                    currentCol = col;
+                    currentDir = -1;
                 }}
-                return (Number(av) - Number(bv)) * currentDir;
-            }});
 
-            rows.forEach((tr, idx) => {{
-                tr.querySelector(".rank-cell").textContent = String(idx + 1);
-                tbody.appendChild(tr);
-            }});
+                const type = th.dataset.type || "num";
+                const rows = Array.from(tbody.querySelectorAll("tr"));
 
-            headers.forEach(h => {{
-                if (h.dataset.col === "none") return;
-                h.classList.toggle("sort-active", h === th);
-                const arrow = h.querySelector(".sort-arrow");
-                if (arrow) {{
-                    arrow.textContent = (h === th) ? (currentDir === -1 ? "▼" : "▲") : "↕";
-                }}
+                rows.sort((a, b) => {{
+                    const av = a.dataset[col] ?? "";
+                    const bv = b.dataset[col] ?? "";
+                    if (type === "str") {{
+                        return av.localeCompare(bv, "ko", {{ numeric: true }}) * currentDir;
+                    }}
+                    return (Number(av) - Number(bv)) * currentDir;
+                }});
+
+                rows.forEach((tr, idx) => {{
+                    tr.querySelector(".rank-cell").textContent = String(idx + 1);
+                    tbody.appendChild(tr);
+                }});
+
+                headers.forEach(h => {{
+                    if (h.dataset.col === "none") return;
+                    h.classList.toggle("sort-active", h === th);
+                    const arrow = h.querySelector(".sort-arrow");
+                    if (arrow) {{
+                        arrow.textContent = (h === th) ? (currentDir === -1 ? "▼" : "▲") : "↕";
+                    }}
+                }});
             }});
         }});
-    }});
+    }}
+
+    // ==========================================
+    // 장중 실시간 현재가: 상위 10종목 즉시 -> 스크롤/드래그 순차 갱신
+    // ==========================================
+    const IS_RT_MODE = {is_rt_js};
+    if (!IS_RT_MODE) return;
+
+    const queue = [];
+    const queuedSet = new Set();
+    const doneSet = new Set();
+    let isFetching = false;
+
+    function fmtInt(n) {{
+        return Number(n || 0).toLocaleString("ko-KR");
+    }}
+
+    function fmtRateJs(r) {{
+        const num = Number(r || 0);
+        const sign = num > 0 ? "+" : (num < 0 ? "-" : "");
+        return `${{sign}}${{Math.abs(num).toFixed(2)}}%`;
+    }}
+
+    function fmtSignedWonJs(chg) {{
+        const num = Number(chg || 0);
+        if (num > 0) return `▲ +${{fmtInt(Math.round(num))}}원`;
+        if (num < 0) return `▼ -${{fmtInt(Math.abs(Math.round(num)))}}원`;
+        return "― 0원";
+    }}
+
+    function applyQuote(code, q) {{
+        const rateNum = Number(q.change_rate || 0);
+        const cls = rateNum > 0 ? "rise" : (rateNum < 0 ? "fall" : "flat");
+        const priceStr = `${{fmtInt(Math.round(q.price || 0))}}원`;
+        const rateStr = fmtRateJs(rateNum);
+        const chgStr = `${{fmtSignedWonJs(q.change || 0)}} (${{rateStr}})`;
+
+        document.querySelectorAll(`[data-code="${{code}}"]`).forEach((el) => {{
+            if (el.tagName === "TR") {{
+                el.dataset.close = String(q.price || 0);
+                el.dataset.rate = String(rateNum);
+            }}
+            const priceEl = el.querySelector(".js-price");
+            const chgEl = el.querySelector(".js-change");
+            const rateEl = el.querySelector(".js-rate");
+            const badgeEl = el.querySelector(".js-price-badge");
+
+            if (priceEl) {{
+                priceEl.textContent = priceStr;
+                priceEl.classList.remove("rise", "fall", "flat");
+                priceEl.classList.add(cls);
+            }}
+            if (chgEl) {{
+                chgEl.textContent = chgStr;
+                chgEl.classList.remove("rise", "fall", "flat");
+                chgEl.classList.add(cls);
+            }}
+            if (rateEl) {{
+                rateEl.textContent = rateStr;
+                rateEl.classList.remove("rise", "fall", "flat");
+                rateEl.classList.add(cls);
+            }}
+            if (badgeEl) {{
+                badgeEl.textContent = `실시간 ${{q.updated_at || ""}}`.trim();
+                badgeEl.classList.add("live");
+            }}
+        }});
+    }}
+
+    async function drainQueue() {{
+        if (isFetching || queue.length === 0) return;
+        isFetching = true;
+
+        const batch = queue.splice(0, 5);
+        batch.forEach((c) => queuedSet.delete(c));
+
+        try {{
+            const parentUrl = new URL(window.parent.location.href);
+            parentUrl.searchParams.set("rt_quotes", "1");
+            parentUrl.searchParams.set("codes", batch.join(","));
+
+            const resp = await fetch(parentUrl.toString(), {{
+                credentials: "same-origin",
+                cache: "no-store",
+            }});
+            const rawText = await resp.text();
+            const doc = new DOMParser().parseFromString(rawText, "text/html");
+            const payloadEl = doc.getElementById("rt-quote-payload");
+
+            if (payloadEl && payloadEl.textContent) {{
+                const quotes = JSON.parse(payloadEl.textContent);
+                Object.entries(quotes).forEach(([code, q]) => {{
+                    if (q && Number(q.price) > 0) {{
+                        doneSet.add(code);
+                        applyQuote(code, q);
+                    }}
+                }});
+            }}
+        }} catch (e) {{
+            console.warn("실시간 현재가 배치 갱신 지연:", e);
+        }} finally {{
+            isFetching = false;
+            if (queue.length > 0) {{
+                setTimeout(drainQueue, 220);
+            }}
+        }}
+    }}
+
+    function enqueue(code, front = false) {{
+        const c = String(code || "").trim();
+        if (!c || doneSet.has(c) || queuedSet.has(c)) return;
+        queuedSet.add(c);
+        if (front) {{
+            queue.unshift(c);
+        }} else {{
+            queue.push(c);
+        }}
+        drainQueue();
+    }}
+
+    const targets = Array.from(document.querySelectorAll("[data-code]"));
+    const top10 = [];
+    for (const el of targets) {{
+        const c = el.getAttribute("data-code");
+        if (c && !top10.includes(c)) {{
+            top10.push(c);
+            if (top10.length >= 10) break;
+        }}
+    }}
+    top10.forEach((c) => enqueue(c, true));
+
+    const observer = new IntersectionObserver(
+        (entries) => {{
+            entries.forEach((entry) => {{
+                if (entry.isIntersecting) {{
+                    enqueue(entry.target.getAttribute("data-code"), false);
+                }}
+            }});
+        }},
+        {{
+            root: desktopWrap || null,
+            rootMargin: "120px 0px",
+            threshold: 0.05,
+        }}
+    );
+
+    targets.forEach((el) => observer.observe(el));
 }})();
 </script>
 </body>
