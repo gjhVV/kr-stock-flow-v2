@@ -94,4 +94,104 @@ def _extract_trend_list(data: dict) -> list:
         if isinstance(val, list):
             return val
 
-    raise ValueError(f"dealTrendInfos 누락 (keys
+    raise ValueError(f"dealTrendInfos 누락 (keys={list(data.keys())[:8]})")
+
+
+def get_investor_data(code, delay: float | None = 0.0):
+    code = normalize_code(code)
+    if not code:
+        raise ValueError("잘못된 종목 코드")
+
+    data = request_json(f"{code}/integration", delay=delay)
+    return _extract_trend_list(data)
+
+
+def get_stock_integration(code, delay: float | None = 0.0):
+    return {
+        "dealTrendInfos": get_investor_data(code, delay=delay)
+    }
+
+
+def get_stock_prices(
+    code,
+    page_size=PRICE_HISTORY_LIMIT,
+    delay: float | None = 0.0,
+):
+    code = normalize_code(code)
+    if not code:
+        raise ValueError("잘못된 종목 코드")
+
+    page_size = min(max(int(page_size), 1), 100)
+
+    data = request_json(
+        f"{code}/price",
+        params={
+            "pageSize": page_size,
+            "page": 1,
+        },
+        delay=delay,
+    )
+
+    if not isinstance(data, list):
+        raise ValueError(f"주가 응답 형식 오류: {type(data).__name__}")
+
+    return data
+
+
+def get_price_history(
+    code,
+    page_size=PRICE_HISTORY_LIMIT,
+    delay: float | None = 0.0,
+):
+    code = normalize_code(code)
+    rows = get_stock_prices(code, page_size, delay=delay)
+
+    today = today_korea()
+    start_date = today - timedelta(days=45)
+
+    history = {}
+
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+
+        traded_date = parse_date(item.get("localTradedAt"))
+        close = parse_number(item.get("closePrice"))
+
+        if traded_date is None or close is None or close <= 0:
+            continue
+
+        if not start_date <= traded_date <= today:
+            continue
+
+        key = traded_date.isoformat()
+        history[key] = {
+            "date": key,
+            "close": close,
+        }
+
+    result = sorted(history.values(), key=lambda item: item["date"])
+
+    if len(result) < 2:
+        raise RuntimeError(f"주가 데이터 부족: {code}")
+
+    return result
+
+
+def get_latest_price(code, delay: float | None = 0.0):
+    history = get_price_history(code, delay=delay)
+    latest = history[-1]
+    previous = history[-2]
+    change = latest["close"] - previous["close"]
+
+    return {
+        "code": normalize_code(code),
+        "price": latest["close"],
+        "previous_close": previous["close"],
+        "change": change,
+        "change_rate": (
+            change / previous["close"] * 100
+            if previous["close"] > 0
+            else None
+        ),
+        "date": latest["
