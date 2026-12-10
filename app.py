@@ -85,17 +85,7 @@ ul[data-baseweb="menu"] li:hover {
     color: #1769e0 !important;
 }
 
-/* 체크박스·라디오 밝은 스타일 고정 */
-div[data-testid="stCheckbox"] label span:first-child,
-div[data-baseweb="checkbox"] > div:first-child {
-    background-color: #ffffff !important;
-    border: 1.5px solid #cbd5e1 !important;
-}
-div[data-baseweb="checkbox"] input:checked + div,
-div[data-testid="stCheckbox"] input:checked + div {
-    background-color: #1769e0 !important;
-    border-color: #1769e0 !important;
-}
+/* 라디오 밝은 스타일 고정 */
 div[data-baseweb="radio"] > div:first-child {
     background-color: #ffffff !important;
     border: 1.5px solid #cbd5e1 !important;
@@ -105,7 +95,7 @@ div[data-baseweb="radio"] input:checked + div {
     border-color: #1769e0 !important;
 }
 
-/* 버튼 흰색 계열 고정 */
+/* 버튼 흰색 계열 고정 및 선택(primary) 강조 */
 .stButton > button {
     background-color: #ffffff !important;
     color: #1e293b !important;
@@ -126,8 +116,6 @@ div[data-baseweb="radio"] input:checked + div {
     border: 1.5px solid #1769e0 !important;
 }
 
-div[data-testid="stCheckbox"] label,
-div[data-testid="stCheckbox"] label p,
 div[data-testid="stRadio"] label,
 div[data-testid="stRadio"] label p {
     color: #1e293b !important;
@@ -588,6 +576,8 @@ if not stocks:
 # 상태 초기화
 # ==========================================
 
+if "selected_investors" not in st.session_state:
+    st.session_state.selected_investors = list(INVESTORS)
 if "match_count" not in st.session_state:
     st.session_state.match_count = 0
 if "sort_key" not in st.session_state:
@@ -596,12 +586,18 @@ if "sort_desc" not in st.session_state:
     st.session_state.sort_desc = True
 
 
-def _on_investor_change():
+def _toggle_investor(inv_name: str):
+    cur = list(st.session_state.selected_investors)
+    if inv_name in cur:
+        cur.remove(inv_name)
+    else:
+        cur.append(inv_name)
+    st.session_state.selected_investors = [i for i in INVESTORS if i in cur]
     st.session_state.match_count = 0
 
 
 # ==========================================
-# 필터 영역
+# 필터 영역 (체크박스 없이 버튼으로 1·2·3개 매수자 선택)
 # ==========================================
 
 s_col1, s_col2 = st.columns([5, 1])
@@ -620,15 +616,17 @@ opt1, opt2 = st.columns([3.2, 2.8])
 with opt1:
     st.caption("매수자 선택 (1개 · 2개 · 3개 자유 선택)")
     inv_cols = st.columns(3)
-    selected_investors = []
     for idx, inv in enumerate(INVESTORS):
-        if inv_cols[idx].checkbox(
-            inv,
-            value=True,
-            key=f"inv_chk_{inv}",
-            on_change=_on_investor_change,
-        ):
-            selected_investors.append(inv)
+        is_sel = inv in st.session_state.selected_investors
+        with inv_cols[idx]:
+            if st.button(
+                f"{'● ' if is_sel else ''}{inv}",
+                key=f"inv_btn_{inv}",
+                type="primary" if is_sel else "secondary",
+                use_container_width=True,
+            ):
+                _toggle_investor(inv)
+                st.rerun()
 
 with opt2:
     st.caption("시장 선택")
@@ -639,12 +637,13 @@ with opt2:
         label_visibility="collapsed",
     )
 
+selected_investors = st.session_state.selected_investors
 if not selected_investors:
     st.info("매수자를 1개 이상 선택하세요.")
     st.stop()
 
 # ==========================================
-# 집계 및 요약 버튼 (1개 / 2개 / 3개 선택 정확 분리)
+# 중복 순매수 조건 버튼 (선택 매수자 해당 / 2개 이상 / 3개 모두)
 # ==========================================
 
 base_filtered = [
@@ -688,6 +687,7 @@ with c1:
         use_container_width=True,
     ):
         st.session_state.match_count = 0
+        st.rerun()
 with c2:
     if st.button(
         f"2개 이상 순매수 ({double_total:,}개)",
@@ -696,6 +696,7 @@ with c2:
         use_container_width=True,
     ):
         st.session_state.match_count = 2
+        st.rerun()
 with c3:
     if st.button(
         f"3개 모두 순매수 ({triple_total:,}개)",
@@ -704,6 +705,7 @@ with c3:
         use_container_width=True,
     ):
         st.session_state.match_count = 3
+        st.rerun()
 
 active_rows = []
 for item in evaluated:
