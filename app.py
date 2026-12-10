@@ -100,6 +100,30 @@ div[data-baseweb="radio"] input:checked + div {
     border-color: #1769e0 !important;
 }
 
+/* st.pills / 칩 스타일 고정 */
+div[data-testid="stPills"] > div {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+}
+div[data-testid="stPills"] button {
+    background-color: #ffffff !important;
+    color: #1e293b !important;
+    border: 1px solid #dce3ec !important;
+    border-radius: 8px !important;
+    font-weight: 700 !important;
+    font-size: 12px !important;
+    min-height: 36px !important;
+    padding: 4px 12px !important;
+}
+div[data-testid="stPills"] button[aria-pressed="true"],
+div[data-testid="stPills"] button[aria-checked="true"] {
+    background-color: #edf4ff !important;
+    color: #1769e0 !important;
+    border: 1.5px solid #1769e0 !important;
+}
+
 /* 일반 버튼 흰색 계열 고정 및 선택(primary) 강조 */
 .stButton > button {
     background-color: #ffffff !important;
@@ -141,6 +165,12 @@ div[data-baseweb="radio"] input:checked + div {
         white-space: nowrap !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
+    }
+    div[data-testid="stPills"] button {
+        flex: 1 1 0% !important;
+        min-height: 34px !important;
+        font-size: 11px !important;
+        padding: 4px 6px !important;
     }
     div[data-testid="stTextInput"] input,
     div[data-baseweb="select"] > div {
@@ -617,25 +647,14 @@ if not stocks:
 # 상태 초기화
 # ==========================================
 
-if "selected_investors" not in st.session_state:
-    st.session_state.selected_investors = list(INVESTORS)
 if "match_count" not in st.session_state:
     st.session_state.match_count = 0
 if "sort_key" not in st.session_state:
     st.session_state.sort_key = "net_amount"
 if "sort_desc" not in st.session_state:
     st.session_state.sort_desc = True
-
-
-def _toggle_investor(inv_name: str):
-    cur = list(st.session_state.selected_investors)
-    if inv_name in cur:
-        cur.remove(inv_name)
-    else:
-        cur.append(inv_name)
-    st.session_state.selected_investors = [i for i in INVESTORS if i in cur]
-    st.session_state.match_count = 0
-
+if "prev_investors" not in st.session_state:
+    st.session_state.prev_investors = list(INVESTORS)
 
 # ==========================================
 # 검색 & 새로고침
@@ -654,22 +673,30 @@ with s_col2:
         st.rerun()
 
 # ==========================================
-# 매수자 선택 (1/2/3개 자유 선택) & 시장 선택
+# 매수자 선택 (시장 선택과 같은 칩/선택 형태로 1·2·3개 자유 선택)
 # ==========================================
 
 st.markdown('<div class="section-label">매수자 선택 (1개 · 2개 · 3개 자유 선택)</div>', unsafe_allow_html=True)
-inv_cols = st.columns(3)
-for idx, inv in enumerate(INVESTORS):
-    is_sel = inv in st.session_state.selected_investors
-    with inv_cols[idx]:
-        if st.button(
-            f"{'● ' if is_sel else ''}{inv}",
-            key=f"inv_btn_{inv}",
-            type="primary" if is_sel else "secondary",
-            use_container_width=True,
-        ):
-            _toggle_investor(inv)
-            st.rerun()
+if hasattr(st, "pills"):
+    picked = st.pills(
+        "매수자 선택",
+        options=list(INVESTORS),
+        default=list(INVESTORS),
+        selection_mode="multi",
+        label_visibility="collapsed",
+        key="investor_pills",
+    )
+    selected_investors = [i for i in INVESTORS if i in (picked or [])]
+else:
+    inv_cols = st.columns(3)
+    selected_investors = []
+    for idx, inv in enumerate(INVESTORS):
+        if inv_cols[idx].checkbox(inv, value=True, key=f"inv_chk_{inv}"):
+            selected_investors.append(inv)
+
+if selected_investors != st.session_state.prev_investors:
+    st.session_state.prev_investors = list(selected_investors)
+    st.session_state.match_count = 0
 
 st.markdown('<div class="section-label">시장 선택</div>', unsafe_allow_html=True)
 market_choice = st.radio(
@@ -679,7 +706,6 @@ market_choice = st.radio(
     label_visibility="collapsed",
 )
 
-selected_investors = st.session_state.selected_investors
 if not selected_investors:
     st.info("매수자를 1개 이상 선택하세요.")
     st.stop()
@@ -932,7 +958,7 @@ else:
                 <div class="stock-card-info">
                     <div class="info-item"><small>3일연속 매수자</small><strong>{badges_html}</strong></div>
                     <div class="info-item"><small>순매수 수량</small><strong class="positive" title="{exact_qty_title}">{qty_text}</strong></div>
-                    <div class="info-item"><small>순매수 금액</small><strong class="positive" title="{exact_qty_title}">{amt_text}</strong></div>
+                    <div class="info-item"><small>순매수 금액</small><strong class="positive" title="{exact_amt_title}">{amt_text}</strong></div>
                     <div class="info-item"><small>최근 거래일</small><strong>{date_esc}</strong></div>
                 </div>
                 <div class="stock-card-bottom">
@@ -1198,8 +1224,6 @@ tbody tr:hover td {{ background: #f5f9ff; }}
         return window.innerWidth || document.documentElement.clientWidth || 0;
     }}
 
-    // 폴더폰 펼침(큰 화면 >= 600px): 표 / 접힘(작은 화면 < 600px): 카드
-    // 펼쳤는데도 카드로 보이면 아래 600 값을 500 등으로 낮춰보세요.
     function applyResponsiveLayout() {{
         const w = getViewportWidth();
         const isMobile = w > 0 && w < 600;
