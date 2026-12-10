@@ -44,24 +44,21 @@ jobs:
       - name: Collect stock data (shard ${{ matrix.shard }})
         run: |
           set -e
-          python -u -m py_compile collector.py naver_client.py config.py
+          python -u -m py_compile collector.py naver_client.py config.py data_validator.py
           python -u collector.py --shard ${{ matrix.shard }} --total-shards ${{ matrix.total_shards }}
 
       - name: Package shard output
         run: |
+          set -e
           mkdir -p shard_out
-          echo "=== json files in repo ==="
-          find . -maxdepth 3 -name "*.json" || true
-          cp -r data/*.json shard_out/ 2>/dev/null || true
-          echo "=== shard_out ==="
-          ls -la shard_out/ || true
+          cp -f data/*.json shard_out/
+          ls -lh shard_out/
 
       - name: Upload shard artifact
         uses: actions/upload-artifact@v4
         with:
           name: stock-shard-${{ matrix.shard }}
-          path: shard_out/
-          if-no-files-found: warn
+          path: shard_out/*.json
 
   merge_and_commit:
     needs: collect
@@ -96,50 +93,45 @@ jobs:
       - name: Merge shard outputs & validate
         run: |
           set -e
-          find shards_tmp -maxdepth 4 -ls
+          ls -lh shards_tmp/
           python -u - <<'EOF'
           import json
           from pathlib import Path
-          from datetime import datetime
-          from config import KST, STOCK_LIST_FILE, RANKING_FILE, PRICE_HISTORY_FILE
+          from config import STOCK_LIST_FILE, RANKING_FILE, PRICE_HISTORY_FILE
+          from utils import now_korea
 
           shards_dir = Path("shards_tmp")
-          ranking_rows = []
-          seen_keys = set()
+          ranking_map = {}
           prices_map = {}
           stock_list_data = None
 
-          old_ranking = json.loads(RANKING_FILE.read_text(encoding="utf-8")) if RANKING_FILE.exists() else {}
-          old_prices = json.loads(PRICE_HISTORY_FILE.read_text(encoding="utf-8")) if PRICE_HISTORY_FILE.exists() else {}
+          if RANKING_FILE.exists():
+              old_ranking = json.loads(RANKING_FILE.read_text(encoding="utf-8"))
+              for row in (old_ranking.get("rows") or old_ranking.get("stocks") or []):
+                  if isinstance(row, dict) and row.get("code") and row.get("investor") and row.get("date"):
+                      ranking_map[(row["code"], row["investor"], row["date"])] = row
 
-          for row in old_ranking.get("stocks", []):
-              key = (row.get("code"), row.get("investor"), row.get("date"))
-              if key not in seen_keys:
-                  seen_keys.add(key)
-                  ranking_rows.append(row)
+          if PRICE_HISTORY_FILE.exists():
+              old_prices = json.loads(PRICE_HISTORY_FILE.read_text(encoding="utf-8"))
+              if isinstance(old_prices.get("stocks"), dict):
+                  prices_map.update(old_prices["stocks"])
 
-          if isinstance(old_prices.get("stocks"), dict):
-              prices_map.update(old_prices["stocks"])
-
-          for p in shards_dir.rglob("*.json"):
-              try:
-                  payload = json.loads(p.read_text(encoding="utf-8"))
-              except Exception as error:
-                  print(f"Skip {p}: {error}")
-                  continue
-
+          for p in sorted(shards_dir.rglob("*.json")):
+              payload = json.loads(p.read_text(encoding="utf-8"))
               if p.name == "stock_list.json" and stock_list_data is None:
                   stock_list_data = payload
-              elif "ranking" in p.name and isinstance(payload.get("stocks"), list):
-                  for row in payload["stocks"]:
-                      key = (row.get("code"), row.get("investor"), row.get("date"))
-                      if key not in seen_keys:
-                          seen_keys.add(key)
-                          ranking_rows.append(row)
+              elif "ranking" in p.name:
+                  incoming = payload.get("rows") if isinstance(payload.get("rows"), list) else payload.get("stocks")
+                  if isinstance(incoming, list):
+                      for row in incoming:
+                          if isinstance(row, dict) and row.get("code") and row.get("investor") and row.get("date"):
+                              ranking_map[(row["code"], row["investor"], row["date"])] = row
               elif "price" in p.name and isinstance(payload.get("stocks"), dict):
                   prices_map.update(payload["stocks"])
 
-          updated_at = datetime.now(KST).isoformat()
+          merged_rows = [ranking_map[k] for k in sorted(ranking_map)]
+          updated_at = now_korea().isoformat(timespec="seconds")
+
           STOCK_LIST_FILE.parent.mkdir(parents=True, exist_ok=True)
           if stock_list_data is not None:
               STOCK_LIST_FILE.write_text(
@@ -152,13 +144,15 @@ jobs:
                   {
                       "updated_at": updated_at,
                       "total_count": len(prices_map),
-                      "stocks": ranking_rows,
+                      "rows": merged_rows,
+                      "stocks": merged_rows,
                   },
                   ensure_ascii=False,
                   separators=(",", ":"),
               ),
               encoding="utf-8",
           )
+
           PRICE_HISTORY_FILE.write_text(
               json.dumps(
                   {
@@ -171,7 +165,7 @@ jobs:
               ),
               encoding="utf-8",
           )
-          print(f"Merged ranking rows: {len(ranking_rows)}, prices: {len(prices_map)}")
+          print(f"Merged rows: {len(merged_rows)}, prices: {len(prices_map)}")
           EOF
           python -u data_validator.py
 
@@ -180,7 +174,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add data/
+          git add data/stock_list.json data/ranking.json data/price_history.json
 
           if git diff --cached --quiet; then
             echo "No data changes."
