@@ -595,6 +595,11 @@ if "sort_key" not in st.session_state:
 if "sort_desc" not in st.session_state:
     st.session_state.sort_desc = True
 
+
+def _on_investor_change():
+    st.session_state.match_count = 0
+
+
 # ==========================================
 # 필터 영역
 # ==========================================
@@ -617,7 +622,12 @@ with opt1:
     inv_cols = st.columns(3)
     selected_investors = []
     for idx, inv in enumerate(INVESTORS):
-        if inv_cols[idx].checkbox(inv, value=True, key=f"inv_chk_{inv}"):
+        if inv_cols[idx].checkbox(
+            inv,
+            value=True,
+            key=f"inv_chk_{inv}",
+            on_change=_on_investor_change,
+        ):
             selected_investors.append(inv)
 
 with opt2:
@@ -656,9 +666,6 @@ for s in base_filtered:
         }
     )
 
-# 전체(3개 선택) 기준: 1개 이상 해당 / 2개 이상 순매수 / 3개 모두 순매수
-# 2개 선택 기준: 선택 2개 모두 순매수 / 2개 이상 순매수 / 3개 모두 순매수
-# 1개 선택 기준: 선택 1개 순매수 / 2개 이상 순매수 / 3개 모두 순매수
 double_total = sum(1 for item in evaluated if item["matched_count"] >= 2)
 triple_total = sum(1 for item in evaluated if item["matched_count"] == 3)
 
@@ -681,7 +688,6 @@ with c1:
         use_container_width=True,
     ):
         st.session_state.match_count = 0
-        st.rerun()
 with c2:
     if st.button(
         f"2개 이상 순매수 ({double_total:,}개)",
@@ -690,7 +696,6 @@ with c2:
         use_container_width=True,
     ):
         st.session_state.match_count = 2
-        st.rerun()
 with c3:
     if st.button(
         f"3개 모두 순매수 ({triple_total:,}개)",
@@ -699,7 +704,6 @@ with c3:
         use_container_width=True,
     ):
         st.session_state.match_count = 3
-        st.rerun()
 
 active_rows = []
 for item in evaluated:
