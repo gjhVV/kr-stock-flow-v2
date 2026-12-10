@@ -673,7 +673,7 @@ with s_col2:
         st.rerun()
 
 # ==========================================
-# 매수자 선택 (시장 선택과 같은 칩/선택 형태로 1·2·3개 자유 선택)
+# 매수자 선택 (1·2·3개 자유 선택) & 시장 선택
 # ==========================================
 
 st.markdown('<div class="section-label">매수자 선택 (1개 · 2개 · 3개 자유 선택)</div>', unsafe_allow_html=True)
@@ -737,15 +737,9 @@ for s in base_filtered:
 double_total = sum(1 for item in three_day_qualified if item["qual_count"] >= 2)
 triple_total = sum(1 for item in three_day_qualified if item["qual_count"] == 3)
 
-if len(selected_investors) == 1:
-    lbl0 = "선택 1개"
-    primary_total = len(three_day_qualified)
-elif len(selected_investors) == 2:
-    lbl0 = "2개 모두"
-    primary_total = sum(1 for item in three_day_qualified if item["all_selected_ok"])
-else:
-    lbl0 = "전체"
-    primary_total = len(three_day_qualified)
+# 1개·2개·3개 선택 모두 첫 박스는 선택한 매수자 기준 3일 연속 순매수 전체 종목 수 표시
+lbl0 = "전체"
+primary_total = len(three_day_qualified)
 
 st.markdown('<div class="section-label">3일 연속 순매수</div>', unsafe_allow_html=True)
 c1, c2, c3 = st.columns(3)
@@ -784,7 +778,7 @@ for item in three_day_qualified:
     elif st.session_state.match_count == 3:
         matched_ok = item["qual_count"] == 3
     else:
-        matched_ok = item["all_selected_ok"] if len(selected_investors) == 2 else True
+        matched_ok = True
 
     if not matched_ok:
         continue
@@ -825,7 +819,7 @@ for item in three_day_qualified:
     )
 
 # ==========================================
-# 정렬 바 (표시 방식 선택 버튼 없음 -> 화면 폭 기준 자동 전환)
+# 정렬 바 (화면 폭 기준 자동 전환)
 # ==========================================
 
 sort_options = {
