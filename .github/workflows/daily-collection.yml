@@ -2,10 +2,8 @@ name: Daily Stock Flow Collection
 
 on:
   schedule:
-    # 1차: 한국 시간 16:20 (UTC 07:20) — 정규장 종료 후 초기 수급·종가 수집
-    - cron: "20 7 * * 1-5"
-    # 2차: 한국 시간 18:10 (UTC 09:10) — 지연 반영 종목 보완 및 최종 마감 수집
-    - cron: "10 9 * * 1-5"
+    # 애프터마켓(시간외·장후 정산) 종료 후 하루 1회 실행: 한국 시간 20:15 (UTC 11:15)
+    - cron: "15 11 * * 1-5"
   workflow_dispatch:
 
 permissions:
