@@ -28,7 +28,7 @@ if st.query_params.get("rt_quotes") == "1":
     raw_codes = str(st.query_params.get("codes", ""))
     code_list = [c.strip() for c in raw_codes.split(",") if c.strip()][:10]
     quotes_payload = (
-        fetch_quotes_batch(code_list, delay_sec=0.07)
+        fetch_quotes_batch(code_list, delay_sec=0.06)
         if (code_list and has_kis_credentials() and is_krx_market_open())
         else {}
     )
@@ -305,7 +305,7 @@ def normalize_code(value):
     return None
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=30, show_spinner=False)
 def read_json_cached(path_str: str, mtime_ns: int):
     path = Path(path_str)
     if not path.exists():
@@ -407,7 +407,7 @@ def build_mini_svg(history):
     )
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=30, show_spinner=False)
 def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
     ranking_raw = load_json_file(RANKING_FILE)
     if ranking_raw is None:
@@ -615,9 +615,9 @@ market_open = is_krx_market_open()
 kis_ready = has_kis_credentials()
 rt_mode_active = market_open and kis_ready
 rt_status_text = (
-    "장중 실시간(상위10→스크롤순차)"
+    "정규장 실시간(상위10→스크롤순차)"
     if rt_mode_active
-    else ("장외 종가 기준" if not market_open else "KIS 키 미설정")
+    else ("정규장 종가 기준" if not market_open else "KIS 키 미설정")
 )
 
 st.markdown(
@@ -1307,7 +1307,7 @@ tbody tr:hover td {{ background: #f5f9ff; }}
     }}
 
     // ==========================================
-    // 장중 실시간 현재가: 상위 10종목 즉시 -> 스크롤/드래그 순차 갱신
+    // 정규장 실시간 현재가: 상위 10종목 즉시 -> 스크롤/드래그 순차 갱신
     // ==========================================
     const IS_RT_MODE = {is_rt_js};
     if (!IS_RT_MODE) return;
@@ -1381,11 +1381,11 @@ tbody tr:hover td {{ background: #f5f9ff; }}
         batch.forEach((c) => queuedSet.delete(c));
 
         try {{
-            const parentUrl = new URL(window.parent.location.href);
-            parentUrl.searchParams.set("rt_quotes", "1");
-            parentUrl.searchParams.set("codes", batch.join(","));
+            const reqUrl = new URL(window.location.href);
+            reqUrl.searchParams.set("rt_quotes", "1");
+            reqUrl.searchParams.set("codes", batch.join(","));
 
-            const resp = await fetch(parentUrl.toString(), {{
+            const resp = await fetch(reqUrl.toString(), {{
                 credentials: "same-origin",
                 cache: "no-store",
             }});
