@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-11T07:56:11.880046+09:00",
-  "total_count": 3321,
+  "updated_at": "2026-12-11T09:50:37.239081+09:00",
+  "total_count": 3317,
   "markets": {
     "KOSPI": 1591,
-    "KOSDAQ": 1730
+    "KOSDAQ": 1726
   },
   "source": "NAVER",
   "stocks": [
@@ -370,12 +370,6 @@
     {
       "code": "013030",
       "name": "하이록코리아",
-      "market": "KOSDAQ",
-      "stock_type": "COMMON"
-    },
-    {
-      "code": "013120",
-      "name": "동원개발",
       "market": "KOSDAQ",
       "stock_type": "COMMON"
     },
@@ -2535,7 +2529,7 @@
     },
     {
       "code": "054180",
-      "name": "메디콕스",
+      "name": "중앙오션",
       "market": "KOSDAQ",
       "stock_type": "COMMON"
     },
@@ -5516,12 +5510,6 @@
       "stock_type": "COMMON"
     },
     {
-      "code": "147830",
-      "name": "제룡산업",
-      "market": "KOSDAQ",
-      "stock_type": "COMMON"
-    },
-    {
       "code": "148150",
       "name": "세경하이테크",
       "market": "KOSDAQ",
@@ -5710,12 +5698,6 @@
     {
       "code": "170030",
       "name": "현대공업",
-      "market": "KOSDAQ",
-      "stock_type": "COMMON"
-    },
-    {
-      "code": "170790",
-      "name": "파이오링크",
       "market": "KOSDAQ",
       "stock_type": "COMMON"
     },
@@ -6686,12 +6668,6 @@
       "stock_type": "COMMON"
     },
     {
-      "code": "226340",
-      "name": "본느",
-      "market": "KOSDAQ",
-      "stock_type": "COMMON"
-    },
-    {
       "code": "226400",
       "name": "오스테오닉",
       "market": "KOSDAQ",
@@ -7263,7 +7239,7 @@
     },
     {
       "code": "263700",
-      "name": "케어랩스",
+      "name": "원익에이치앤엑스",
       "market": "KOSDAQ",
       "stock_type": "COMMON"
     },
