@@ -17,27 +17,8 @@ from config import (
 )
 from kis_realtime import (
     fetch_quotes_batch,
-    has_kis_credentials,
     is_krx_market_open,
 )
-
-# ==========================================
-# 요청 시 실시간 현재가 경량 응답 엔드포인트
-# ==========================================
-if st.query_params.get("rt_quotes") == "1":
-    raw_codes = str(st.query_params.get("codes", ""))
-    code_list = [c.strip() for c in raw_codes.split(",") if c.strip()][:10]
-    quotes_payload = (
-        fetch_quotes_batch(code_list, delay_sec=0.06)
-        if (code_list and has_kis_credentials() and is_krx_market_open())
-        else {}
-    )
-    st.markdown(
-        f'<script id="rt-quote-payload" type="application/json">{json.dumps(quotes_payload, ensure_ascii=False)}</script>',
-        unsafe_allow_html=True,
-    )
-    st.stop()
-
 
 st.set_page_config(
     page_title="투자자별 순매수 랭킹 | HTS",
@@ -598,7 +579,7 @@ def is_three_day_net_buying(stock, inv):
 
 
 # ==========================================
-# 데이터 로딩
+# 데이터 로딩 & 세션 상태 초기화
 # ==========================================
 
 r_path = Path(RANKING_FILE)
@@ -611,13 +592,24 @@ rt_mtime = rt_path.stat().st_mtime_ns if rt_path.exists() else 0
 
 stocks, ranking_updated_at, price_updated_at = load_prepared_stocks(r_mtime, p_mtime, rt_mtime)
 
+if "selected_investors" not in st.session_state:
+    st.session_state.selected_investors = list(INVESTORS)
+if "match_count" not in st.session_state:
+    st.session_state.match_count = 0
+if "sort_key" not in st.session_state:
+    st.session_state.sort_key = "net_amount"
+if "sort_desc" not in st.session_state:
+    st.session_state.sort_desc = True
+if "manual_quotes" not in st.session_state:
+    st.session_state.manual_quotes = {}
+if "rt_notice" not in st.session_state:
+    st.session_state.rt_notice = ""
+
 market_open = is_krx_market_open()
-kis_ready = has_kis_credentials()
-rt_button_enabled = market_open and kis_ready
 rt_status_text = (
-    "정규장 · 현재가 조회 버튼 연동"
-    if rt_button_enabled
-    else ("정규장 종가 기준" if not market_open else "KIS 키 미설정")
+    "정규장 · 네이버 현재가 요청 반영"
+    if market_open
+    else "정규장 종가 기준"
 )
 
 st.markdown(
@@ -643,21 +635,6 @@ if stocks is None:
 if not stocks:
     st.warning("수집된 투자자 수급 데이터가 없습니다. 먼저 수집 작업을 실행해 주세요.")
     st.stop()
-
-# ==========================================
-# 상태 초기화
-# ==========================================
-
-if "selected_investors" not in st.session_state:
-    st.session_state.selected_investors = list(INVESTORS)
-if "match_count" not in st.session_state:
-    st.session_state.match_count = 0
-if "sort_key" not in st.session_state:
-    st.session_state.sort_key = "net_amount"
-if "sort_desc" not in st.session_state:
-    st.session_state.sort_desc = True
-if "rt_trigger_seq" not in st.session_state:
-    st.session_state.rt_trigger_seq = 0
 
 
 def _select_all_investors():
@@ -687,17 +664,17 @@ with s_col1:
         label_visibility="collapsed",
     ).strip().lower()
 with s_col2:
-    if st.button(
+    fetch_clicked = st.button(
         "📡 현재가 조회",
         use_container_width=True,
-        disabled=not rt_button_enabled,
-        help="정규장(09:00~15:30 KST)에 현재 목록 상위 10종목 현재가 1회 조회" if rt_button_enabled else "정규장 시간에만 현재가 조회 가능",
-    ):
-        st.session_state.rt_trigger_seq += 1
-        st.rerun()
+        disabled=not market_open,
+        help="정규장(09:00~15:30 KST)에 현재 목록 상위 10종목 네이버 현재가 조회" if market_open else "정규장 시간에만 현재가 조회 가능",
+    )
 with s_col3:
     if st.button("↻ 새로고침", use_container_width=True):
         st.cache_data.clear()
+        st.session_state.manual_quotes = {}
+        st.session_state.rt_notice = ""
         st.rerun()
 
 # ==========================================
@@ -892,6 +869,43 @@ active_rows.sort(
     reverse=st.session_state.sort_desc,
 )
 
+# ==========================================
+# '현재가 조회' 버튼 클릭 시 상위 10종목 네이버 현재가 반영
+# ==========================================
+
+if fetch_clicked and market_open and active_rows:
+    target_codes = []
+    for r in active_rows:
+        c = r["code"]
+        if c not in target_codes:
+            target_codes.append(c)
+            if len(target_codes) >= 10:
+                break
+
+    with st.spinner(f"상위 {len(target_codes)}종목 네이버 현재가 조회 중..."):
+        fetched = fetch_quotes_batch(target_codes, delay_sec=0.05)
+
+    if fetched:
+        updated_map = dict(st.session_state.manual_quotes)
+        updated_map.update(fetched)
+        st.session_state.manual_quotes = updated_map
+        sample_ts = next(iter(fetched.values())).get("updated_at", "")
+        st.session_state.rt_notice = f"네이버 현재가 {len(fetched)}/{len(target_codes)}종목 반영 ({sample_ts})"
+    else:
+        st.session_state.rt_notice = "네이버 현재가 응답을 가져오지 못했습니다. 잠시 후 다시 시도해 주세요."
+
+for r in active_rows:
+    q = st.session_state.manual_quotes.get(r["code"])
+    if q and to_number(q.get("price")) and to_number(q.get("price")) > 0:
+        r["close"] = float(q["price"])
+        r["change"] = float(q.get("change") or 0)
+        r["change_rate"] = float(q.get("change_rate") or 0.0)
+        ts = str(q.get("updated_at") or "")
+        r["price_source"] = f"네이버 {ts}".strip()
+
+if st.session_state.rt_notice:
+    st.caption(st.session_state.rt_notice)
+
 visible_rows = active_rows
 
 st.caption(f"3일 연속 순매수 일치 종목: **{len(active_rows):,}개** 전체 표시 (펼친 큰 화면: 표 · 접은 작은 화면: 카드 자동 전환)")
@@ -925,6 +939,7 @@ else:
         exact_amt_title = html.escape(f"{round(r['net_amount']):,}원")
         qty_cls = "positive" if r["net_quantity"] > 0 else ("fall" if r["net_quantity"] < 0 else "flat")
         amt_cls = "positive" if r["net_amount"] > 0 else ("fall" if r["net_amount"] < 0 else "flat")
+        is_live_cls = " live" if r["price_source"].startswith("네이버") else ""
 
         badge_items = []
         for inv in r["matched"]:
@@ -954,11 +969,11 @@ else:
                 <td><span class="badge market-badge">{market_esc}</span></td>
                 <td>{r['svg_html']}</td>
                 <td>
-                    <span class="price js-price">{price_text}</span>
-                    <span class="price-change {chg_cls} js-change">{chg_text}</span>
-                    <span class="price-source js-price-badge">{source_esc}</span>
+                    <span class="price">{price_text}</span>
+                    <span class="price-change {chg_cls}">{chg_text}</span>
+                    <span class="price-source{is_live_cls}">{source_esc}</span>
                 </td>
-                <td class="{chg_cls} js-rate" style="font-weight:700;">{rate_text}</td>
+                <td class="{chg_cls}" style="font-weight:700;">{rate_text}</td>
                 <td style="text-align:left;white-space:normal;">{badges_html}</td>
                 <td class="{qty_cls}" title="{exact_qty_title}">{qty_text}</td>
                 <td class="{amt_cls}" title="{exact_amt_title}">{amt_text}</td>
@@ -975,10 +990,10 @@ else:
                         <div class="stock-card-name">{idx}. {name_esc}</div>
                         <div class="stock-card-code">{code_esc} · {market_esc}</div>
                     </div>
-                    <span class="badge js-price-badge">{source_esc}</span>
+                    <span class="badge">{source_esc}</span>
                 </div>
-                <div class="stock-card-price js-price">{price_text}</div>
-                <div class="stock-card-change {chg_cls} js-change">{chg_text}</div>
+                <div class="stock-card-price">{price_text}</div>
+                <div class="stock-card-change {chg_cls}">{chg_text}</div>
                 <div class="stock-card-chart">{r['svg_html']}</div>
                 <div class="stock-card-info">
                     <div class="info-item"><small>3일연속 매수자</small><strong>{badges_html}</strong></div>
@@ -993,9 +1008,6 @@ else:
             </article>
             """
         )
-
-    trigger_seq = int(st.session_state.rt_trigger_seq)
-    allow_fetch_js = "true" if (rt_button_enabled and trigger_seq > 0) else "false"
 
     hts_html = f"""
 <!DOCTYPE html>
@@ -1316,107 +1328,6 @@ tbody tr:hover td {{ background: #f5f9ff; }}
                 }});
             }});
         }});
-    }}
-
-    // ==========================================
-    // '현재가 조회' 버튼 클릭 시 1회만 상위 10종목 현재가 반영 (자동 폴링/스크롤 호출 없음)
-    // ==========================================
-    const ALLOW_FETCH = {allow_fetch_js};
-    const TRIGGER_SEQ = {trigger_seq};
-    if (!ALLOW_FETCH || TRIGGER_SEQ <= 0) return;
-
-    function fmtInt(n) {{
-        return Number(n || 0).toLocaleString("ko-KR");
-    }}
-
-    function fmtRateJs(r) {{
-        const num = Number(r || 0);
-        const sign = num > 0 ? "+" : (num < 0 ? "-" : "");
-        return `${{sign}}${{Math.abs(num).toFixed(2)}}%`;
-    }}
-
-    function fmtSignedWonJs(chg) {{
-        const num = Number(chg || 0);
-        if (num > 0) return `▲ +${{fmtInt(Math.round(num))}}원`;
-        if (num < 0) return `▼ -${{fmtInt(Math.abs(Math.round(num)))}}원`;
-        return "― 0원";
-    }}
-
-    function applyQuote(code, q) {{
-        const rateNum = Number(q.change_rate || 0);
-        const cls = rateNum > 0 ? "rise" : (rateNum < 0 ? "fall" : "flat");
-        const priceStr = `${{fmtInt(Math.round(q.price || 0))}}원`;
-        const rateStr = fmtRateJs(rateNum);
-        const chgStr = `${{fmtSignedWonJs(q.change || 0)}} (${{rateStr}})`;
-
-        document.querySelectorAll(`[data-code="${{code}}"]`).forEach((el) => {{
-            if (el.tagName === "TR") {{
-                el.dataset.close = String(q.price || 0);
-                el.dataset.rate = String(rateNum);
-            }}
-            const priceEl = el.querySelector(".js-price");
-            const chgEl = el.querySelector(".js-change");
-            const rateEl = el.querySelector(".js-rate");
-            const badgeEl = el.querySelector(".js-price-badge");
-
-            if (priceEl) {{
-                priceEl.textContent = priceStr;
-                priceEl.classList.remove("rise", "fall", "flat");
-                priceEl.classList.add(cls);
-            }}
-            if (chgEl) {{
-                chgEl.textContent = chgStr;
-                chgEl.classList.remove("rise", "fall", "flat");
-                chgEl.classList.add(cls);
-            }}
-            if (rateEl) {{
-                rateEl.textContent = rateStr;
-                rateEl.classList.remove("rise", "fall", "flat");
-                rateEl.classList.add(cls);
-            }}
-            if (badgeEl) {{
-                badgeEl.textContent = `조회 ${{q.updated_at || ""}}`.trim();
-                badgeEl.classList.add("live");
-            }}
-        }});
-    }}
-
-    const isMobileView = getViewportWidth() > 0 && getViewportWidth() < 600;
-    const container = isMobileView ? mobileWrap : desktopWrap;
-    const candidateEls = Array.from((container || document).querySelectorAll("[data-code]"));
-    const top10Codes = [];
-    for (const el of candidateEls) {{
-        const c = el.getAttribute("data-code");
-        if (c && !top10Codes.includes(c)) {{
-            top10Codes.push(c);
-            if (top10Codes.length >= 10) break;
-        }}
-    }}
-
-    if (top10Codes.length > 0) {{
-        const reqUrl = new URL(window.location.href);
-        reqUrl.searchParams.set("rt_quotes", "1");
-        reqUrl.searchParams.set("codes", top10Codes.join(","));
-
-        fetch(reqUrl.toString(), {{
-            credentials: "same-origin",
-            cache: "no-store",
-        }})
-            .then((resp) => resp.text())
-            .then((rawText) => {{
-                const doc = new DOMParser().parseFromString(rawText, "text/html");
-                const payloadEl = doc.getElementById("rt-quote-payload");
-                if (!payloadEl || !payloadEl.textContent) return;
-                const quotes = JSON.parse(payloadEl.textContent);
-                Object.entries(quotes).forEach(([code, q]) => {{
-                    if (q && Number(q.price) > 0) {{
-                        applyQuote(code, q);
-                    }}
-                }});
-            }})
-            .catch((err) => {{
-                console.warn("현재가 조회 실패:", err);
-            }});
     }}
 }})();
 </script>
