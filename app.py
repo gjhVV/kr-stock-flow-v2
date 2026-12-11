@@ -22,7 +22,7 @@ from kis_realtime import (
 )
 
 # ==========================================
-# 장중 실시간 현재가 경량 응답 엔드포인트
+# 요청 시 실시간 현재가 경량 응답 엔드포인트
 # ==========================================
 if st.query_params.get("rt_quotes") == "1":
     raw_codes = str(st.query_params.get("codes", ""))
@@ -305,7 +305,7 @@ def normalize_code(value):
     return None
 
 
-@st.cache_data(ttl=30, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def read_json_cached(path_str: str, mtime_ns: int):
     path = Path(path_str)
     if not path.exists():
@@ -407,7 +407,7 @@ def build_mini_svg(history):
     )
 
 
-@st.cache_data(ttl=30, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
     ranking_raw = load_json_file(RANKING_FILE)
     if ranking_raw is None:
@@ -613,10 +613,10 @@ stocks, ranking_updated_at, price_updated_at = load_prepared_stocks(r_mtime, p_m
 
 market_open = is_krx_market_open()
 kis_ready = has_kis_credentials()
-rt_mode_active = market_open and kis_ready
+rt_button_enabled = market_open and kis_ready
 rt_status_text = (
-    "정규장 실시간(상위10→스크롤순차)"
-    if rt_mode_active
+    "정규장 · 현재가 조회 버튼 연동"
+    if rt_button_enabled
     else ("정규장 종가 기준" if not market_open else "KIS 키 미설정")
 )
 
@@ -656,6 +656,8 @@ if "sort_key" not in st.session_state:
     st.session_state.sort_key = "net_amount"
 if "sort_desc" not in st.session_state:
     st.session_state.sort_desc = True
+if "rt_trigger_seq" not in st.session_state:
+    st.session_state.rt_trigger_seq = 0
 
 
 def _select_all_investors():
@@ -674,10 +676,10 @@ def _toggle_investor(inv_name: str):
 
 
 # ==========================================
-# 검색 & 새로고침
+# 검색 · 현재가 조회 · 새로고침
 # ==========================================
 
-s_col1, s_col2 = st.columns([4, 1])
+s_col1, s_col2, s_col3 = st.columns([3.0, 1.2, 1.0])
 with s_col1:
     search_query = st.text_input(
         "종목 검색",
@@ -685,6 +687,15 @@ with s_col1:
         label_visibility="collapsed",
     ).strip().lower()
 with s_col2:
+    if st.button(
+        "📡 현재가 조회",
+        use_container_width=True,
+        disabled=not rt_button_enabled,
+        help="정규장(09:00~15:30 KST)에 현재 목록 상위 10종목 현재가 1회 조회" if rt_button_enabled else "정규장 시간에만 현재가 조회 가능",
+    ):
+        st.session_state.rt_trigger_seq += 1
+        st.rerun()
+with s_col3:
     if st.button("↻ 새로고침", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
@@ -983,7 +994,8 @@ else:
             """
         )
 
-    is_rt_js = "true" if rt_mode_active else "false"
+    trigger_seq = int(st.session_state.rt_trigger_seq)
+    allow_fetch_js = "true" if (rt_button_enabled and trigger_seq > 0) else "false"
 
     hts_html = f"""
 <!DOCTYPE html>
@@ -1307,15 +1319,11 @@ tbody tr:hover td {{ background: #f5f9ff; }}
     }}
 
     // ==========================================
-    // 정규장 실시간 현재가: 상위 10종목 즉시 -> 스크롤/드래그 순차 갱신
+    // '현재가 조회' 버튼 클릭 시 1회만 상위 10종목 현재가 반영 (자동 폴링/스크롤 호출 없음)
     // ==========================================
-    const IS_RT_MODE = {is_rt_js};
-    if (!IS_RT_MODE) return;
-
-    const queue = [];
-    const queuedSet = new Set();
-    const doneSet = new Set();
-    let isFetching = false;
+    const ALLOW_FETCH = {allow_fetch_js};
+    const TRIGGER_SEQ = {trigger_seq};
+    if (!ALLOW_FETCH || TRIGGER_SEQ <= 0) return;
 
     function fmtInt(n) {{
         return Number(n || 0).toLocaleString("ko-KR");
@@ -1367,90 +1375,49 @@ tbody tr:hover td {{ background: #f5f9ff; }}
                 rateEl.classList.add(cls);
             }}
             if (badgeEl) {{
-                badgeEl.textContent = `실시간 ${{q.updated_at || ""}}`.trim();
+                badgeEl.textContent = `조회 ${{q.updated_at || ""}}`.trim();
                 badgeEl.classList.add("live");
             }}
         }});
     }}
 
-    async function drainQueue() {{
-        if (isFetching || queue.length === 0) return;
-        isFetching = true;
+    const isMobileView = getViewportWidth() > 0 && getViewportWidth() < 600;
+    const container = isMobileView ? mobileWrap : desktopWrap;
+    const candidateEls = Array.from((container || document).querySelectorAll("[data-code]"));
+    const top10Codes = [];
+    for (const el of candidateEls) {{
+        const c = el.getAttribute("data-code");
+        if (c && !top10Codes.includes(c)) {{
+            top10Codes.push(c);
+            if (top10Codes.length >= 10) break;
+        }}
+    }}
 
-        const batch = queue.splice(0, 5);
-        batch.forEach((c) => queuedSet.delete(c));
+    if (top10Codes.length > 0) {{
+        const reqUrl = new URL(window.location.href);
+        reqUrl.searchParams.set("rt_quotes", "1");
+        reqUrl.searchParams.set("codes", top10Codes.join(","));
 
-        try {{
-            const reqUrl = new URL(window.location.href);
-            reqUrl.searchParams.set("rt_quotes", "1");
-            reqUrl.searchParams.set("codes", batch.join(","));
-
-            const resp = await fetch(reqUrl.toString(), {{
-                credentials: "same-origin",
-                cache: "no-store",
-            }});
-            const rawText = await resp.text();
-            const doc = new DOMParser().parseFromString(rawText, "text/html");
-            const payloadEl = doc.getElementById("rt-quote-payload");
-
-            if (payloadEl && payloadEl.textContent) {{
+        fetch(reqUrl.toString(), {{
+            credentials: "same-origin",
+            cache: "no-store",
+        }})
+            .then((resp) => resp.text())
+            .then((rawText) => {{
+                const doc = new DOMParser().parseFromString(rawText, "text/html");
+                const payloadEl = doc.getElementById("rt-quote-payload");
+                if (!payloadEl || !payloadEl.textContent) return;
                 const quotes = JSON.parse(payloadEl.textContent);
                 Object.entries(quotes).forEach(([code, q]) => {{
                     if (q && Number(q.price) > 0) {{
-                        doneSet.add(code);
                         applyQuote(code, q);
                     }}
                 }});
-            }}
-        }} catch (e) {{
-            console.warn("실시간 현재가 배치 갱신 지연:", e);
-        }} finally {{
-            isFetching = false;
-            if (queue.length > 0) {{
-                setTimeout(drainQueue, 220);
-            }}
-        }}
-    }}
-
-    function enqueue(code, front = false) {{
-        const c = String(code || "").trim();
-        if (!c || doneSet.has(c) || queuedSet.has(c)) return;
-        queuedSet.add(c);
-        if (front) {{
-            queue.unshift(c);
-        }} else {{
-            queue.push(c);
-        }}
-        drainQueue();
-    }}
-
-    const targets = Array.from(document.querySelectorAll("[data-code]"));
-    const top10 = [];
-    for (const el of targets) {{
-        const c = el.getAttribute("data-code");
-        if (c && !top10.includes(c)) {{
-            top10.push(c);
-            if (top10.length >= 10) break;
-        }}
-    }}
-    top10.forEach((c) => enqueue(c, true));
-
-    const observer = new IntersectionObserver(
-        (entries) => {{
-            entries.forEach((entry) => {{
-                if (entry.isIntersecting) {{
-                    enqueue(entry.target.getAttribute("data-code"), false);
-                }}
+            }})
+            .catch((err) => {{
+                console.warn("현재가 조회 실패:", err);
             }});
-        }},
-        {{
-            root: desktopWrap || null,
-            rootMargin: "120px 0px",
-            threshold: 0.05,
-        }}
-    );
-
-    targets.forEach((el) => observer.observe(el));
+    }}
 }})();
 </script>
 </body>
