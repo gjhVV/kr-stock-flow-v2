@@ -407,38 +407,6 @@ def build_mini_svg(history):
     )
 
 
-def _expand_ranking_row(row: dict, price_map: dict) -> dict | None:
-    if not isinstance(row, dict):
-        return None
-    code = normalize_code(row.get("code") or row.get("c"))
-    investor = str(row.get("investor") or row.get("i") or "").strip()
-    if not code or investor not in INVESTORS:
-        return None
-
-    date_val = str(row.get("date") or row.get("d") or "")[:10]
-    qty_val = to_number(row.get("net_quantity") if "net_quantity" in row else row.get("q"))
-    amt_val = to_number(row.get("net_amount") if "net_amount" in row else row.get("a"))
-
-    p_info = price_map.get(code, {})
-    market = str(row.get("market") or p_info.get("market") or "").strip().upper()
-    name = str(row.get("name") or p_info.get("name") or code).strip()
-
-    return {
-        "code": code,
-        "name": name,
-        "market": market,
-        "investor": investor,
-        "net_quantity": qty_val,
-        "net_amount": amt_val,
-        "date": date_val,
-        "close": row.get("close"),
-        "change": row.get("change"),
-        "change_rate": row.get("change_rate"),
-        "rank": row.get("rank"),
-        "price_history": row.get("price_history"),
-    }
-
-
 @st.cache_data(ttl=60, show_spinner=False)
 def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
     ranking_raw = load_json_file(RANKING_FILE)
@@ -501,13 +469,15 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
                     }
 
     grouped = {}
-    for raw_row in ranking_rows:
-        row = _expand_ranking_row(raw_row, price_map)
-        if not row:
+    for row in ranking_rows:
+        if not isinstance(row, dict):
             continue
-        investor = row["investor"]
-        code = row["code"]
-        market = row["market"]
+        investor = str(row.get("investor") or "").strip()
+        if investor not in INVESTORS:
+            continue
+
+        code = normalize_code(row.get("code"))
+        market = str(row.get("market") or "").strip().upper()
         if not code or market not in MARKETS:
             continue
 
@@ -535,7 +505,7 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
 
             grouped[key] = {
                 "code": code,
-                "name": row["name"],
+                "name": str(row.get("name") or p_info.get("name") or code).strip(),
                 "market": market,
                 "close": base_close,
                 "change": base_change,
@@ -838,11 +808,16 @@ for item in three_day_qualified:
     total_qty = 0.0
     total_amt = 0.0
     max_streak = 0
+    close_price = float(s["close"]) if s["close"] > 0 else 0.0
 
     for inv in q_inv:
         row = s["latest_rows"].get(inv, {})
-        total_qty += to_number(row.get("net_quantity")) or 0.0
-        total_amt += to_number(row.get("net_amount")) or 0.0
+        qty_v = to_number(row.get("net_quantity")) or 0.0
+        amt_v = to_number(row.get("net_amount"))
+        if (amt_v is None or amt_v == 0.0) and qty_v != 0.0 and close_price > 0:
+            amt_v = round(qty_v * close_price, 0)
+        total_qty += qty_v
+        total_amt += amt_v or 0.0
         st_val = s["streaks"].get(inv, 0)
         if st_val > max_streak:
             max_streak = st_val
@@ -852,7 +827,7 @@ for item in three_day_qualified:
             "code": s["code"],
             "name": s["name"],
             "market": s["market"],
-            "close": float(s["close"]) if s["close"] > 0 else 0.0,
+            "close": close_price,
             "change": float(s["change"]) if s["change"] is not None else 0.0,
             "change_rate": float(s["change_rate"]) if s["change_rate"] is not None else 0.0,
             "price_source": s["price_source"],
@@ -937,6 +912,8 @@ else:
         amt_text = html.escape(fmt_compact_money(r["net_amount"]))
         exact_qty_title = html.escape(f"{round(r['net_quantity']):,}주")
         exact_amt_title = html.escape(f"{round(r['net_amount']):,}원")
+        qty_cls = "positive" if r["net_quantity"] > 0 else ("fall" if r["net_quantity"] < 0 else "flat")
+        amt_cls = "positive" if r["net_amount"] > 0 else ("fall" if r["net_amount"] < 0 else "flat")
 
         badge_items = []
         for inv in r["matched"]:
@@ -972,8 +949,8 @@ else:
                 </td>
                 <td class="{chg_cls} js-rate" style="font-weight:700;">{rate_text}</td>
                 <td style="text-align:left;white-space:normal;">{badges_html}</td>
-                <td class="positive" title="{exact_qty_title}">{qty_text}</td>
-                <td class="positive" title="{exact_amt_title}">{amt_text}</td>
+                <td class="{qty_cls}" title="{exact_qty_title}">{qty_text}</td>
+                <td class="{amt_cls}" title="{exact_amt_title}">{amt_text}</td>
                 <td>{date_esc}</td>
             </tr>
             """
@@ -994,8 +971,8 @@ else:
                 <div class="stock-card-chart">{r['svg_html']}</div>
                 <div class="stock-card-info">
                     <div class="info-item"><small>3일연속 매수자</small><strong>{badges_html}</strong></div>
-                    <div class="info-item"><small>순매수 수량</small><strong class="positive" title="{exact_qty_title}">{qty_text}</strong></div>
-                    <div class="info-item"><small>순매수 금액</small><strong class="positive" title="{exact_amt_title}">{amt_text}</strong></div>
+                    <div class="info-item"><small>순매수 수량</small><strong class="{qty_cls}" title="{exact_qty_title}">{qty_text}</strong></div>
+                    <div class="info-item"><small>순매수 금액</small><strong class="{amt_cls}" title="{exact_amt_title}">{amt_text}</strong></div>
                     <div class="info-item"><small>최근 거래일</small><strong>{date_esc}</strong></div>
                 </div>
                 <div class="stock-card-bottom">
