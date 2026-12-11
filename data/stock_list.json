@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-11T09:50:37.239081+09:00",
-  "total_count": 3317,
+  "updated_at": "2026-12-12T08:36:39.686625+09:00",
+  "total_count": 3321,
   "markets": {
     "KOSPI": 1591,
-    "KOSDAQ": 1726
+    "KOSDAQ": 1730
   },
   "source": "NAVER",
   "stocks": [
@@ -370,6 +370,12 @@
     {
       "code": "013030",
       "name": "하이록코리아",
+      "market": "KOSDAQ",
+      "stock_type": "COMMON"
+    },
+    {
+      "code": "013120",
+      "name": "동원개발",
       "market": "KOSDAQ",
       "stock_type": "COMMON"
     },
@@ -5510,6 +5516,12 @@
       "stock_type": "COMMON"
     },
     {
+      "code": "147830",
+      "name": "제룡산업",
+      "market": "KOSDAQ",
+      "stock_type": "COMMON"
+    },
+    {
       "code": "148150",
       "name": "세경하이테크",
       "market": "KOSDAQ",
@@ -5698,6 +5710,12 @@
     {
       "code": "170030",
       "name": "현대공업",
+      "market": "KOSDAQ",
+      "stock_type": "COMMON"
+    },
+    {
+      "code": "170790",
+      "name": "파이오링크",
       "market": "KOSDAQ",
       "stock_type": "COMMON"
     },
@@ -6664,6 +6682,12 @@
     {
       "code": "226330",
       "name": "신테카바이오",
+      "market": "KOSDAQ",
+      "stock_type": "COMMON"
+    },
+    {
+      "code": "226340",
+      "name": "본느",
       "market": "KOSDAQ",
       "stock_type": "COMMON"
     },
