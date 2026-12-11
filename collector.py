@@ -55,6 +55,9 @@ KIS_PRICE_PATH = os.getenv(
 KIS_INVESTOR_TR_ID = os.getenv("KIS_INVESTOR_TR_ID", "FHKST01010900")
 KIS_PRICE_TR_ID = os.getenv("KIS_PRICE_TR_ID", "FHKST01010400")
 
+# KIS 투자자 API 순매수 거래대금 단위 배율 (백만 원 단위 -> 원 단위: 1,000,000)
+KIS_INVESTOR_AMT_MULTIPLIER = float(os.getenv("KIS_INVESTOR_AMT_MULTIPLIER", "1000000"))
+
 # 3일 연속 순매수 판정 및 최근 흐름 확인에 충분한 보관 거래일 수 (기본 6일)
 KEEP_TRADING_DAYS = int(os.getenv("KEEP_TRADING_DAYS", "6"))
 KEEP_PRICE_DAYS = int(os.getenv("KEEP_PRICE_DAYS", "23"))
@@ -504,13 +507,15 @@ def _extract_kis_investor_pair(item: dict, prefix: str):
         if b_qty is not None and s_qty is not None:
             qty = b_qty - s_qty
 
-    amt = parse_number(find_value(item, amt_keys))
-    if amt is None:
+    raw_amt = parse_number(find_value(item, amt_keys))
+    if raw_amt is None:
         b_amt = parse_number(find_value(item, buy_amt_keys))
         s_amt = parse_number(find_value(item, sell_amt_keys))
         if b_amt is not None and s_amt is not None:
-            amt = b_amt - s_amt
+            raw_amt = b_amt - s_amt
 
+    # KIS 투자자 거래대금은 백만 원 단위로 내려오므로 원(₩) 단위로 환산
+    amt = round(raw_amt * KIS_INVESTOR_AMT_MULTIPLIER, 0) if raw_amt is not None else None
     return qty, amt
 
 
@@ -573,11 +578,13 @@ def collect_investor_rows(stock, trend):
                 continue
             matched_any_prefix = True
             final_qty = qty if qty is not None else 0.0
-            final_amt = (
-                amt
-                if amt is not None
-                else (round(final_qty * close_price, 0) if close_price is not None else 0.0)
-            )
+            if amt is not None:
+                final_amt = amt
+            elif close_price is not None and close_price > 0:
+                final_amt = round(final_qty * close_price, 0)
+            else:
+                final_amt = 0.0
+
             rows.append({
                 "code": code,
                 "name": name,
@@ -602,16 +609,17 @@ def collect_investor_rows(stock, trend):
             continue
 
         quantity = parse_number(find_value(item, QUANTITY_KEYS))
-        amount = parse_number(find_value(item, AMOUNT_KEYS))
-        if quantity is None and amount is None:
+        raw_amount = parse_number(find_value(item, AMOUNT_KEYS))
+        if quantity is None and raw_amount is None:
             continue
 
         final_qty = quantity if quantity is not None else 0.0
-        final_amt = (
-            amount
-            if amount is not None
-            else (round(final_qty * close_price, 0) if close_price is not None else 0.0)
-        )
+        if raw_amount is not None:
+            final_amt = round(raw_amount * KIS_INVESTOR_AMT_MULTIPLIER, 0)
+        elif close_price is not None and close_price > 0:
+            final_amt = round(final_qty * close_price, 0)
+        else:
+            final_amt = 0.0
 
         rows.append({
             "code": code,
