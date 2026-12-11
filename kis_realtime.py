@@ -3,7 +3,7 @@ import os
 import tempfile
 import threading
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -17,7 +17,7 @@ KIS_PRICE_TR_ID = "FHKST01010100"
 _TOKEN_CACHE_PATH = Path(tempfile.gettempdir()) / "streamlit_kis_realtime_token.json"
 _LOCK = threading.Lock()
 _QUOTE_CACHE: dict[str, tuple[float, dict]] = {}
-_CACHE_TTL_SEC = 20.0
+_CACHE_TTL_SEC = 15.0
 
 
 def _get_credentials() -> tuple[str, str]:
@@ -33,6 +33,7 @@ def _get_credentials() -> tuple[str, str]:
 
 
 def is_krx_market_open() -> bool:
+    """KRX 정규장 운영 시간(평일 09:00 ~ 15:30 KST) 여부."""
     now = datetime.now(KST)
     if now.weekday() >= 5:
         return False
@@ -147,8 +148,8 @@ def fetch_single_quote(code: str) -> dict | None:
     return result
 
 
-def fetch_quotes_batch(codes: list[str], delay_sec: float = 0.08) -> dict[str, dict]:
-    """요청된 종목코드 목록을 초당 제한(TPS)을 지키며 순차 조회."""
+def fetch_quotes_batch(codes: list[str], delay_sec: float = 0.06) -> dict[str, dict]:
+    """요청된 종목코드 목록을 초당 호출 제한(TPS)을 지키며 순차 조회."""
     quotes: dict[str, dict] = {}
     seen = set()
     for raw_code in codes:
@@ -165,4 +166,3 @@ def fetch_quotes_batch(codes: list[str], delay_sec: float = 0.08) -> dict[str, d
         if delay_sec > 0:
             time.sleep(delay_sec)
     return quotes
-
