@@ -2,7 +2,7 @@ name: Daily Stock Flow Collection
 
 on:
   schedule:
-    # 애프터마켓(시간외·장후 정산) 종료 후 하루 1회 실행: 한국 시간 20:15 (UTC 11:15)
+    # 정규장·장후 정산 종료 후 하루 1회 실행: 한국 시간 20:15 (UTC 11:15)
     - cron: "15 11 * * 1-5"
   workflow_dispatch:
 
@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -51,11 +53,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -f data/.kis_token_cache.json
+          git pull --rebase origin main
           git add -A data/
           if git diff --staged --quiet; then
             echo "변경된 데이터가 없습니다."
             exit 0
           fi
           git commit -m "chore: update stock flow data ($(TZ=Asia/Seoul date +'%Y-%m-%d %H:%M KST'))"
-          git pull --rebase origin main
-          git push
+          git push origin main
