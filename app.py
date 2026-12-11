@@ -1,5 +1,4 @@
 import html
-import json
 import math
 from datetime import datetime
 from pathlib import Path
@@ -292,8 +291,10 @@ def read_json_cached(path_str: str, mtime_ns: int):
     if not path.exists():
         return None
     try:
+        import json
+
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
 
 
@@ -430,24 +431,7 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
 
     rt_path = Path(RANKING_FILE).parent / "realtime_prices.json"
     rt_data = load_json_file(rt_path)
-    rt_map = {}
-    rt_updated_at = None
-    if isinstance(rt_data, dict):
-        rt_updated_at = rt_data.get("updated_at")
-        items = rt_data.get("stocks")
-        if isinstance(items, list):
-            for row in items:
-                if not isinstance(row, dict):
-                    continue
-                code = normalize_code(row.get("code"))
-                price = to_number(row.get("price"))
-                if code and price is not None and price > 0:
-                    rt_map[code] = {
-                        "price": price,
-                        "previous_close": to_number(row.get("previous_close")),
-                        "change": to_number(row.get("change")),
-                        "change_rate": to_number(row.get("change_rate")),
-                    }
+    rt_updated_at = rt_data.get("updated_at") if isinstance(rt_data, dict) else None
 
     grouped = {}
     for row in ranking_rows:
@@ -511,26 +495,6 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
 
     stocks_list = []
     for item in grouped.values():
-        code = item["code"]
-        rt = rt_map.get(code)
-        close_val = item["close"]
-        change_val = item["change"]
-        rate_val = item["change_rate"]
-        price_source = "기존 종가"
-
-        if rt:
-            close_val = rt["price"]
-            price_source = "수집 현재가"
-            if rt["change"] is not None:
-                change_val = rt["change"]
-            elif rt["previous_close"] is not None:
-                change_val = close_val - rt["previous_close"]
-
-            if rt["change_rate"] is not None:
-                rate_val = rt["change_rate"]
-            elif rt["previous_close"] and rt["previous_close"] > 0:
-                rate_val = (close_val - rt["previous_close"]) / rt["previous_close"] * 100
-
         latest_rows = {}
         streaks = {}
         dates = []
@@ -552,13 +516,12 @@ def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
                 "code": item["code"],
                 "name": item["name"],
                 "market": item["market"],
-                "close": close_val,
-                "change": change_val,
-                "change_rate": rate_val,
+                "close": item["close"],
+                "change": item["change"],
+                "change_rate": item["change_rate"],
                 "rank": int(item["rank"]),
                 "price_history": item["price_history"],
                 "svg_html": build_mini_svg(item["price_history"]),
-                "price_source": price_source,
                 "latest_rows": latest_rows,
                 "streaks": streaks,
                 "last_date": max(dates) if dates else "-",
@@ -607,7 +570,7 @@ if "rt_notice" not in st.session_state:
 
 market_open = is_krx_market_open()
 rt_status_text = (
-    "정규장 · 네이버 현재가 요청 반영"
+    "정규장 · 기존 종가 옆 현재가 조회 지원"
     if market_open
     else "정규장 종가 기준"
 )
@@ -668,7 +631,7 @@ with s_col2:
         "📡 현재가 조회",
         use_container_width=True,
         disabled=not market_open,
-        help="정규장(09:00~15:30 KST)에 현재 목록 상위 10종목 네이버 현재가 조회" if market_open else "정규장 시간에만 현재가 조회 가능",
+        help="정규장(09:00~15:30 KST)에 현재 목록 상위 10종목 현재가 조회" if market_open else "정규장 시간에만 현재가 조회 가능",
     )
 with s_col3:
     if st.button("↻ 새로고침", use_container_width=True):
@@ -796,14 +759,14 @@ for item in three_day_qualified:
     total_qty = 0.0
     total_amt = 0.0
     max_streak = 0
-    close_price = float(s["close"]) if s["close"] > 0 else 0.0
+    existing_close = float(s["close"]) if s["close"] > 0 else 0.0
 
     for inv in q_inv:
         row = s["latest_rows"].get(inv, {})
         qty_v = to_number(row.get("net_quantity")) or 0.0
         amt_v = to_number(row.get("net_amount"))
-        if (amt_v is None or amt_v == 0.0) and qty_v != 0.0 and close_price > 0:
-            amt_v = round(qty_v * close_price, 0)
+        if (amt_v is None or amt_v == 0.0) and qty_v != 0.0 and existing_close > 0:
+            amt_v = round(qty_v * existing_close, 0)
         total_qty += qty_v
         total_amt += amt_v or 0.0
         st_val = s["streaks"].get(inv, 0)
@@ -815,10 +778,13 @@ for item in three_day_qualified:
             "code": s["code"],
             "name": s["name"],
             "market": s["market"],
-            "close": close_price,
+            "existing_close": existing_close,
+            "rt_price": None,
+            "rt_change": None,
+            "rt_rate": None,
+            "rt_time": "",
             "change": float(s["change"]) if s["change"] is not None else 0.0,
             "change_rate": float(s["change_rate"]) if s["change_rate"] is not None else 0.0,
-            "price_source": s["price_source"],
             "matched": q_inv,
             "matched_count": len(q_inv),
             "net_quantity": float(total_qty),
@@ -832,7 +798,7 @@ for item in three_day_qualified:
     )
 
 # ==========================================
-# 정렬 바 (개수 제한 박스 없이 전체 종목 표시)
+# 정렬 바
 # ==========================================
 
 sort_options = {
@@ -840,7 +806,8 @@ sort_options = {
     "net_quantity": "순매수 수량순",
     "max_streak": "연속 순매수일순",
     "change_rate": "등락률순",
-    "close": "현재가순",
+    "existing_close": "기존 종가순",
+    "rt_price": "현재가순",
     "name": "종목명순",
     "matched_count": "매수자 수순",
     "last_date": "거래일순",
@@ -870,7 +837,7 @@ active_rows.sort(
 )
 
 # ==========================================
-# '현재가 조회' 버튼 클릭 시 상위 10종목 네이버 현재가 반영
+# '현재가 조회' 클릭 시 상위 10종목 현재가 조회 (기존 종가는 유지)
 # ==========================================
 
 if fetch_clicked and market_open and active_rows:
@@ -882,7 +849,7 @@ if fetch_clicked and market_open and active_rows:
             if len(target_codes) >= 10:
                 break
 
-    with st.spinner(f"상위 {len(target_codes)}종목 네이버 현재가 조회 중..."):
+    with st.spinner(f"상위 {len(target_codes)}종목 현재가 조회 중..."):
         fetched = fetch_quotes_batch(target_codes, delay_sec=0.05)
 
     if fetched:
@@ -890,18 +857,18 @@ if fetch_clicked and market_open and active_rows:
         updated_map.update(fetched)
         st.session_state.manual_quotes = updated_map
         sample_ts = next(iter(fetched.values())).get("updated_at", "")
-        st.session_state.rt_notice = f"네이버 현재가 {len(fetched)}/{len(target_codes)}종목 반영 ({sample_ts})"
+        st.session_state.rt_notice = f"현재가 {len(fetched)}/{len(target_codes)}종목 조회 완료 ({sample_ts})"
     else:
-        st.session_state.rt_notice = "네이버 현재가 응답을 가져오지 못했습니다. 잠시 후 다시 시도해 주세요."
+        st.session_state.rt_notice = "현재가 응답을 가져오지 못했습니다. 잠시 후 다시 시도해 주세요."
 
 for r in active_rows:
     q = st.session_state.manual_quotes.get(r["code"])
-    if q and to_number(q.get("price")) and to_number(q.get("price")) > 0:
-        r["close"] = float(q["price"])
-        r["change"] = float(q.get("change") or 0)
-        r["change_rate"] = float(q.get("change_rate") or 0.0)
-        ts = str(q.get("updated_at") or "")
-        r["price_source"] = f"네이버 {ts}".strip()
+    rt_val = to_number(q.get("price")) if isinstance(q, dict) else None
+    if rt_val is not None and rt_val > 0:
+        r["rt_price"] = float(rt_val)
+        r["rt_change"] = float(to_number(q.get("change")) or 0.0)
+        r["rt_rate"] = float(to_number(q.get("change_rate")) or 0.0)
+        r["rt_time"] = str(q.get("updated_at") or "")
 
 if st.session_state.rt_notice:
     st.caption(st.session_state.rt_notice)
@@ -925,27 +892,45 @@ else:
         name_esc = html.escape(r["name"])
         market_esc = html.escape(r["market"])
         date_esc = html.escape(r["last_date"])
-        source_esc = html.escape(r["price_source"])
         naver_url = f"https://m.stock.naver.com/domestic/stock/{quote(r['code'])}/total?domesticStockExchange=KRX"
 
+        # 기존 종가 기준 등락 표시
         chg = r["change"]
         chg_cls = "rise" if chg > 0 else ("fall" if chg < 0 else "flat")
         chg_text = html.escape(f"{fmt_signed_won(chg)} ({fmt_rate(r['change_rate'])})")
         rate_text = html.escape(fmt_rate(r["change_rate"]))
-        price_text = html.escape(fmt_price_won(r["close"]))
+        existing_price_text = html.escape(fmt_price_won(r["existing_close"]))
+
+        # 조회된 현재가 열 표시
+        if r["rt_price"] is not None and r["rt_price"] > 0:
+            rt_chg = r["rt_change"] or 0.0
+            rt_rate = r["rt_rate"] or 0.0
+            rt_cls = "rise" if rt_rate > 0 else ("fall" if rt_rate < 0 else "flat")
+            rt_price_text = html.escape(fmt_price_won(r["rt_price"]))
+            rt_sub_text = html.escape(f"{fmt_signed_won(rt_chg)} ({fmt_rate(rt_rate)})")
+            rt_badge_text = html.escape(f"조회 {r['rt_time']}".strip())
+            rt_sort_val = r["rt_price"]
+        else:
+            rt_cls = "flat"
+            rt_price_text = "-"
+            rt_sub_text = "미조회"
+            rt_badge_text = ""
+            rt_sort_val = 0.0
+
         qty_text = html.escape(fmt_compact_qty(r["net_quantity"]))
         amt_text = html.escape(fmt_compact_money(r["net_amount"]))
         exact_qty_title = html.escape(f"{round(r['net_quantity']):,}주")
         exact_amt_title = html.escape(f"{round(r['net_amount']):,}원")
         qty_cls = "positive" if r["net_quantity"] > 0 else ("fall" if r["net_quantity"] < 0 else "flat")
         amt_cls = "positive" if r["net_amount"] > 0 else ("fall" if r["net_amount"] < 0 else "flat")
-        is_live_cls = " live" if r["price_source"].startswith("네이버") else ""
 
         badge_items = []
         for inv in r["matched"]:
             st_cnt = r["streaks"].get(inv, 0)
             badge_items.append(f'<span class="badge">{html.escape(f"{inv} {st_cnt}일")}</span>')
         badges_html = "".join(badge_items) if badge_items else "-"
+
+        rt_badge_html = f'<span class="price-source live">{rt_badge_text}</span>' if rt_badge_text else ""
 
         table_rows_html.append(
             f"""
@@ -954,7 +939,8 @@ else:
                 data-rank="{idx}"
                 data-name="{name_esc}"
                 data-market="{market_esc}"
-                data-close="{r['close']}"
+                data-existing_close="{r['existing_close']}"
+                data-rt_price="{rt_sort_val}"
                 data-rate="{r['change_rate']}"
                 data-matched="{r['matched_count']}"
                 data-qty="{r['net_quantity']}"
@@ -969,9 +955,14 @@ else:
                 <td><span class="badge market-badge">{market_esc}</span></td>
                 <td>{r['svg_html']}</td>
                 <td>
-                    <span class="price">{price_text}</span>
+                    <span class="price">{existing_price_text}</span>
                     <span class="price-change {chg_cls}">{chg_text}</span>
-                    <span class="price-source{is_live_cls}">{source_esc}</span>
+                    <span class="price-source">기존 종가</span>
+                </td>
+                <td>
+                    <span class="price {rt_cls}">{rt_price_text}</span>
+                    <span class="price-change {rt_cls}">{rt_sub_text}</span>
+                    {rt_badge_html}
                 </td>
                 <td class="{chg_cls}" style="font-weight:700;">{rate_text}</td>
                 <td style="text-align:left;white-space:normal;">{badges_html}</td>
@@ -990,10 +981,20 @@ else:
                         <div class="stock-card-name">{idx}. {name_esc}</div>
                         <div class="stock-card-code">{code_esc} · {market_esc}</div>
                     </div>
-                    <span class="badge">{source_esc}</span>
+                    <span class="badge">{rt_badge_text or '기존 종가'}</span>
                 </div>
-                <div class="stock-card-price">{price_text}</div>
-                <div class="stock-card-change {chg_cls}">{chg_text}</div>
+                <div class="stock-card-price-row">
+                    <div>
+                        <small>기존 종가</small>
+                        <div class="stock-card-price">{existing_price_text}</div>
+                        <div class="stock-card-change {chg_cls}">{chg_text}</div>
+                    </div>
+                    <div>
+                        <small>현재가</small>
+                        <div class="stock-card-price {rt_cls}">{rt_price_text}</div>
+                        <div class="stock-card-change {rt_cls}">{rt_sub_text}</div>
+                    </div>
+                </div>
                 <div class="stock-card-chart">{r['svg_html']}</div>
                 <div class="stock-card-info">
                     <div class="info-item"><small>3일연속 매수자</small><strong>{badges_html}</strong></div>
@@ -1038,7 +1039,7 @@ body {{
 
 table {{
     width: 100%;
-    min-width: 1060px;
+    min-width: 1160px;
     border-collapse: separate;
     border-spacing: 0;
     font-size: 12px;
@@ -1063,7 +1064,7 @@ thead th:nth-child(3), tbody td:nth-child(3),
 thead th:nth-child(4), tbody td:nth-child(4) {{
     text-align: center;
 }}
-thead th:nth-child(7) {{ text-align: left; }}
+thead th:nth-child(8) {{ text-align: left; }}
 thead th:hover, thead th.sort-active {{
     background: #eaf1fc;
     color: #1769e0;
@@ -1178,15 +1179,26 @@ tbody tr:hover td {{ background: #f5f9ff; }}
     color: #8490a2;
     margin-top: 3px;
 }}
-.stock-card-price {{
-    font-size: 21px;
-    font-weight: 800;
+.stock-card-price-row {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
     margin-top: 10px;
 }}
+.stock-card-price-row small {{
+    display: block;
+    color: #8490a2;
+    font-size: 10px;
+}}
+.stock-card-price {{
+    font-size: 18px;
+    font-weight: 800;
+    margin-top: 2px;
+}}
 .stock-card-change {{
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
-    margin-top: 3px;
+    margin-top: 2px;
 }}
 .stock-card-chart {{
     margin: 11px 0;
@@ -1238,7 +1250,8 @@ tbody tr:hover td {{ background: #f5f9ff; }}
                 <th data-col="name" data-type="str">종목명 <span class="sort-arrow">↕</span></th>
                 <th data-col="market" data-type="str">시장 <span class="sort-arrow">↕</span></th>
                 <th data-col="none">최근 1개월</th>
-                <th data-col="close" data-type="num">현재가 <span class="sort-arrow">↕</span></th>
+                <th data-col="existing_close" data-type="num">기존 종가 <span class="sort-arrow">↕</span></th>
+                <th data-col="rt_price" data-type="num">현재가 <span class="sort-arrow">↕</span></th>
                 <th data-col="rate" data-type="num">등락률 <span class="sort-arrow">↕</span></th>
                 <th data-col="matched" data-type="num">3일연속 매수자 <span class="sort-arrow">↕</span></th>
                 <th data-col="qty" data-type="num">순매수 수량 <span class="sort-arrow">↕</span></th>
