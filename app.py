@@ -1,1351 +1,395 @@
-import html
-import math
-from datetime import datetime
-from pathlib import Path
-from urllib.parse import quote
+import glob
+import json
+import os
+import re
+from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
 
+import pandas as pd
+import requests
 import streamlit as st
-import streamlit.components.v1 as components
-
-from config import (
-    APP_ICON,
-    INVESTORS,
-    MARKETS,
-    PRICE_HISTORY_FILE,
-    RANKING_FILE,
-)
-from kis_realtime import (
-    fetch_quotes_batch,
-    is_krx_market_open,
-)
 
 st.set_page_config(
-    page_title="투자자별 순매수 랭킹 | HTS",
-    page_icon=APP_ICON or "📈",
+    page_title="국내증시 투자자별 연속 순매수 스크리너",
+    page_icon="📈",
     layout="wide",
-    initial_sidebar_state="collapsed",
 )
 
-
-st.markdown(
-    """
-<style>
-:root, html, body {
-    color-scheme: light !important;
-}
-.stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], section.main {
-    background-color: #f3f6fa !important;
-    color: #1e293b !important;
-}
-.block-container {
-    max-width: 1680px;
-    padding: 0.75rem 0.85rem 2.5rem;
-}
-header[data-testid="stHeader"] {
-    background: transparent !important;
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Referer": "https://finance.naver.com/",
 }
 
-/* 입력창·셀렉트·드롭다운 흰색 강제 */
-div[data-testid="stTextInput"] > div,
-div[data-testid="stTextInput"] input {
-    background-color: #ffffff !important;
-    color: #0f172a !important;
-    border-color: #dce3ec !important;
-    border-radius: 8px !important;
-    min-height: 40px !important;
-    -webkit-text-fill-color: #0f172a !important;
-}
-div[data-testid="stTextInput"] input::placeholder {
-    color: #94a3b8 !important;
-    -webkit-text-fill-color: #94a3b8 !important;
-}
 
-div[data-baseweb="select"],
-div[data-baseweb="select"] > div,
-div[data-baseweb="select"] > div > div {
-    background-color: #ffffff !important;
-    color: #0f172a !important;
-    border-color: #dce3ec !important;
-    border-radius: 8px !important;
-    min-height: 40px !important;
-}
-div[data-baseweb="select"] span,
-div[data-baseweb="select"] div,
-div[data-baseweb="select"] svg {
-    color: #0f172a !important;
-    fill: #0f172a !important;
-}
-div[data-baseweb="popover"],
-div[data-baseweb="popover"] > div,
-ul[data-baseweb="menu"],
-ul[data-baseweb="menu"] li {
-    background-color: #ffffff !important;
-    color: #0f172a !important;
-}
-ul[data-baseweb="menu"] li:hover {
-    background-color: #edf4ff !important;
-    color: #1769e0 !important;
-}
-
-/* 라디오 밝은 스타일 고정 */
-div[data-testid="stRadio"] > div[role="radiogroup"] {
-    flex-direction: row !important;
-    flex-wrap: nowrap !important;
-    gap: 12px !important;
-}
-div[data-baseweb="radio"] > div:first-child {
-    background-color: #ffffff !important;
-    border: 1.5px solid #cbd5e1 !important;
-}
-div[data-baseweb="radio"] input:checked + div {
-    background-color: #ffffff !important;
-    border-color: #1769e0 !important;
-}
-
-/* 일반 버튼 흰색 계열 고정 및 선택(primary) 강조 */
-.stButton > button {
-    background-color: #ffffff !important;
-    color: #1e293b !important;
-    border: 1px solid #dce3ec !important;
-    min-height: 38px !important;
-    border-radius: 8px !important;
-    font-weight: 700 !important;
-    font-size: 13px !important;
-    padding: 4px 8px !important;
-    width: 100% !important;
-}
-.stButton > button:hover {
-    background-color: #edf4ff !important;
-    color: #1769e0 !important;
-    border-color: #1769e0 !important;
-}
-.stButton > button[kind="primary"] {
-    background-color: #edf4ff !important;
-    color: #1769e0 !important;
-    border: 1.5px solid #1769e0 !important;
-}
-
-/* 좁은 화면에서도 가로 버튼 줄바꿈 방지 */
-@media (max-width: 600px) {
-    div[data-testid="stHorizontalBlock"] {
-        flex-wrap: nowrap !important;
-        gap: 5px !important;
-    }
-    div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
-        flex: 1 1 0% !important;
-        min-width: 0 !important;
-    }
-    .stButton > button {
-        min-height: 34px !important;
-        height: 34px !important;
-        font-size: 11px !important;
-        padding: 0 3px !important;
-        white-space: nowrap !important;
-        overflow: hidden !important;
-        text-overflow: ellipsis !important;
-    }
-    div[data-testid="stTextInput"] input,
-    div[data-baseweb="select"] > div {
-        min-height: 36px !important;
-        font-size: 12px !important;
-    }
-}
-
-div[data-testid="stRadio"] label,
-div[data-testid="stRadio"] label p {
-    color: #1e293b !important;
-    font-weight: 700 !important;
-    white-space: nowrap !important;
-}
-
-.section-label {
-    font-size: 12px;
-    font-weight: 700;
-    color: #64748b;
-    margin: 7px 0 4px;
-}
-
-.hts-top-header {
-    background: #ffffff;
-    border: 1px solid #e5eaf0;
-    border-radius: 10px;
-    padding: 12px 16px;
-    margin-bottom: 8px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-.hts-top-title {
-    font-size: 19px;
-    font-weight: 800;
-    color: #1e293b;
-    letter-spacing: -0.5px;
-}
-.hts-top-sub {
-    font-size: 11px;
-    color: #64748b;
-    margin-top: 2px;
-}
-.hts-top-meta {
-    font-size: 11px;
-    color: #475569;
-}
-</style>
-""",
-    unsafe_allow_html=True,
-)
+# ---------------------------------------------------------
+# 1. 로컬 수집 데이터 로드 및 정규화
+# ---------------------------------------------------------
+def find_latest_data_files():
+    patterns = [
+        "data/**/*.parquet",
+        "data/**/*.csv",
+        "data/**/*.json",
+        "*.parquet",
+        "*.csv",
+        "*.json",
+    ]
+    found = []
+    for pat in patterns:
+        for path in glob.glob(pat, recursive=True):
+            low = path.lower()
+            if any(skip in low for skip in ["package", "tsconfig", "settings", "manifest", "schema"]):
+                continue
+            found.append(path)
+    found.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    return found
 
 
-def to_number(value):
-    if value is None or value == "" or isinstance(value, bool):
-        return None
-    try:
-        num = float(str(value).replace(",", "").strip())
-        return num if math.isfinite(num) else None
-    except (ValueError, TypeError, OverflowError):
-        return None
+@st.cache_data(ttl=600)
+def load_flow_dataset(file_path: str) -> pd.DataFrame:
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext == ".parquet":
+        df = pd.read_parquet(file_path)
+    elif ext == ".csv":
+        try:
+            df = pd.read_csv(file_path, dtype={"code": str, "itemCode": str, "종목코드": str})
+        except UnicodeDecodeError:
+            df = pd.read_csv(file_path, encoding="cp949", dtype={"code": str, "itemCode": str, "종목코드": str})
+    elif ext == ".json":
+        with open(file_path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            for k in ["data", "items", "stocks", "records"]:
+                if k in raw and isinstance(raw[k], list):
+                    raw = raw[k]
+                    break
+        df = pd.DataFrame(raw)
+    else:
+        return pd.DataFrame()
+
+    if df.empty:
+        return df
+
+    # 컬럼명 표준화 매핑
+    col_map = {}
+    for c in df.columns:
+        cl = str(c).strip().lower()
+        if cl in ["code", "itemcode", "symbol", "ticker", "종목코드"]:
+            col_map[c] = "code"
+        elif cl in ["name", "stockname", "종목명"]:
+            col_map[c] = "name"
+        elif cl in ["market", "시장", "시장구분"]:
+            col_map[c] = "market"
+        elif cl in ["date", "bizdate", "dt", "날짜", "일자"]:
+            col_map[c] = "date"
+        elif cl in ["close", "closeprice", "price", "종가", "현재가"]:
+            col_map[c] = "close"
+        elif cl in ["foreign", "foreigner", "foreign_net", "외국인", "외국인순매수"]:
+            col_map[c] = "foreign"
+        elif cl in ["inst", "organ", "institution", "inst_net", "기관", "기관순매수"]:
+            col_map[c] = "inst"
+        elif cl in ["indiv", "individual", "retail", "indiv_net", "개인", "개인순매수"]:
+            col_map[c] = "indiv"
+        elif cl in ["foreign_streak", "외국인연속", "외국인연속일수"]:
+            col_map[c] = "foreign_streak"
+        elif cl in ["inst_streak", "기관연속", "기관연속일수"]:
+            col_map[c] = "inst_streak"
+        elif cl in ["indiv_streak", "개인연속", "개인연속일수"]:
+            col_map[c] = "indiv_streak"
+
+    df = df.rename(columns=col_map)
+    if "code" in df.columns:
+        df["code"] = df["code"].astype(str).str.strip().str.zfill(6)
+    return df
 
 
-def fmt_price_won(value):
-    num = to_number(value)
-    if num is None or num <= 0:
-        return "-"
-    return f"{round(num):,}원"
-
-
-def fmt_compact_money(value):
-    num = to_number(value)
-    if num is None:
-        return "-"
-    sign = "-" if num < 0 else ""
-    abs_val = abs(num)
-
-    if abs_val >= 100_000_000:
-        eok = abs_val / 100_000_000
-        return f"{sign}{eok:,.0f}억" if eok >= 100 else f"{sign}{eok:,.1f}억"
-    if abs_val >= 10_000:
-        man = abs_val / 10_000
-        return f"{sign}{man:,.0f}만"
-    return f"{sign}{round(abs_val):,}원"
-
-
-def fmt_compact_qty(value):
-    num = to_number(value)
-    if num is None:
-        return "-"
-    sign = "-" if num < 0 else ""
-    abs_val = abs(num)
-
-    if abs_val >= 1_000_000:
-        return f"{sign}{abs_val / 10_000:,.1f}만주"
-    return f"{sign}{round(abs_val):,}주"
-
-
-def fmt_rate(value):
-    num = to_number(value)
-    if num is None:
-        return "-"
-    sign = "+" if num > 0 else ("-" if num < 0 else "")
-    return f"{sign}{abs(num):.2f}%"
-
-
-def fmt_signed_won(value):
-    num = to_number(value)
-    if num is None:
-        return "-"
-    if num > 0:
-        return f"▲ +{round(num):,}원"
-    if num < 0:
-        return f"▼ -{abs(round(num)):,}원"
-    return "― 0원"
-
-
-def fmt_kst(value):
-    if not value:
-        return "-"
-    try:
-        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        return dt.strftime("%m-%d %H:%M")
-    except ValueError:
-        return str(value)
-
-
-def normalize_code(value):
-    if value is None:
-        return None
-    code = str(value).strip().upper()
-    if code.endswith(".0") and code[:-2].isdigit():
-        code = code[:-2]
-    if code.isdigit() and 1 <= len(code) <= 6:
-        code = code.zfill(6)
-    if len(code) == 6 and code != "000000" and code.isalnum():
-        return code
-    return None
-
-
-@st.cache_data(ttl=60, show_spinner=False)
-def read_json_cached(path_str: str, mtime_ns: int):
-    path = Path(path_str)
-    if not path.exists():
-        return None
-    try:
-        import json
-
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
-def load_json_file(path: Path):
-    path = Path(path)
-    if not path.exists():
-        return None
-    try:
-        return read_json_cached(str(path), path.stat().st_mtime_ns)
-    except OSError:
-        return None
-
-
-def normalize_history(history):
-    if not isinstance(history, list):
-        return []
-    by_date = {}
-    for item in history:
-        if not isinstance(item, dict):
-            continue
-        date_str = str(item.get("date") or item.get("localTradedAt") or "")[:10]
-        close = to_number(item.get("close") if item.get("close") is not None else item.get("closePrice"))
-        if date_str and close is not None and close > 0:
-            by_date[date_str] = {"date": date_str, "close": close}
-    return [by_date[d] for d in sorted(by_date)][-23:]
-
-
-def calc_streak_from_rows(rows_for_investor):
-    if not rows_for_investor:
-        return 0
-
-    explicit_streaks = []
-    for r in rows_for_investor:
-        for k in ("streak", "buy_streak", "consecutive_buy_days"):
-            v = to_number(r.get(k))
-            if v is not None and v >= 0:
-                explicit_streaks.append(int(v))
-    if explicit_streaks:
-        return max(explicit_streaks)
-
-    sorted_rows = sorted(
-        [r for r in rows_for_investor if r.get("date")],
-        key=lambda r: str(r.get("date")),
-    )
-    if not sorted_rows:
-        latest_qty = to_number(rows_for_investor[-1].get("net_quantity"))
-        return 1 if (latest_qty is not None and latest_qty > 0) else 0
-
+def calc_streak(series: pd.Series) -> int:
     streak = 0
-    for r in reversed(sorted_rows):
-        qty = to_number(r.get("net_quantity"))
-        amt = to_number(r.get("net_amount"))
-        val = qty if qty is not None else amt
-        if val is not None and val > 0:
+    for val in series:
+        if pd.notna(val) and float(val) > 0:
             streak += 1
         else:
             break
     return streak
 
 
-def build_mini_svg(history):
-    if not history or len(history) < 2:
-        return '<div class="chart-empty">차트 없음</div>'
+def build_summary_table(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty or "code" not in df.columns:
+        return pd.DataFrame()
 
-    values = [float(item["close"]) for item in history]
-    first = values[0]
-    last = values[-1]
-    vmin = min(values)
-    vmax = max(values)
-    vrange = (vmax - vmin) or 1.0
+    # 이미 종목별 요약 테이블인 경우
+    if "foreign_streak" in df.columns and "inst_streak" in df.columns:
+        out = df.copy()
+        for col in ["close", "foreign", "inst", "indiv", "foreign_streak", "inst_streak", "indiv_streak"]:
+            if col not in out.columns:
+                out[col] = 0
+            out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0)
+        if "market" not in out.columns:
+            out["market"] = "전체"
+        if "name" not in out.columns:
+            out["name"] = out["code"]
+        return out
 
-    width = 120.0
-    height = 38.0
-    pad = 3.0
-    n = len(values)
+    # 일별 수급 시계열 데이터인 경우 종목별 집계
+    if "date" in df.columns:
+        df = df.sort_values(["code", "date"], ascending=[True, False])
 
-    pts = []
-    for idx, val in enumerate(values):
-        x = pad + idx * (width - pad * 2) / (n - 1)
-        y = height - pad - ((val - vmin) / vrange) * (height - pad * 2)
-        pts.append(f"{x:.2f},{y:.2f}")
+    for col in ["close", "foreign", "inst", "indiv"]:
+        if col not in df.columns:
+            df[col] = 0
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
 
-    color = "#e53935" if last >= first else "#2563eb"
-    d_start = html.escape(history[0]["date"][5:])
-    d_end = html.escape(history[-1]["date"][5:])
+    if "indiv" not in df.columns or (df["indiv"] == 0).all():
+        df["indiv"] = -(df["foreign"] + df["inst"])
 
-    return (
-        f'<svg class="mini-chart" viewBox="0 0 {int(width)} {int(height)}" role="img" aria-label="최근 주가 차트">'
-        f'<polyline points="{" ".join(pts)}" fill="none" stroke="{color}" stroke-width="2" '
-        f'stroke-linecap="round" stroke-linejoin="round"/></svg>'
-        f'<span class="chart-date">{d_start} ~ {d_end}</span>'
-    )
+    records = []
+    for code, grp in df.groupby("code", sort=False):
+        first = grp.iloc[0]
+        f_streak = calc_streak(grp["foreign"])
+        i_streak = calc_streak(grp["inst"])
+        p_streak = calc_streak(grp["indiv"])
 
-
-@st.cache_data(ttl=60, show_spinner=False)
-def load_prepared_stocks(ranking_mtime: int, price_mtime: int, rt_mtime: int):
-    ranking_raw = load_json_file(RANKING_FILE)
-    if ranking_raw is None:
-        return None, None, None
-
-    if isinstance(ranking_raw, list):
-        ranking_rows = ranking_raw
-        ranking_updated_at = None
-    elif isinstance(ranking_raw, dict):
-        ranking_rows = (
-            ranking_raw.get("rows")
-            if isinstance(ranking_raw.get("rows"), list)
-            else ranking_raw.get("stocks")
-            if isinstance(ranking_raw.get("stocks"), list)
-            else []
-        )
-        ranking_updated_at = ranking_raw.get("updated_at")
-    else:
-        ranking_rows = []
-        ranking_updated_at = None
-
-    price_data = load_json_file(PRICE_HISTORY_FILE)
-    price_map = {}
-    price_updated_at = None
-    if isinstance(price_data, dict):
-        price_updated_at = price_data.get("updated_at")
-        raw_stocks = price_data.get("stocks")
-        if isinstance(raw_stocks, dict):
-            for k, v in raw_stocks.items():
-                code = normalize_code(v.get("code") if isinstance(v, dict) else k)
-                if code and isinstance(v, dict):
-                    price_map[code] = v
-        elif isinstance(raw_stocks, list):
-            for v in raw_stocks:
-                if isinstance(v, dict):
-                    code = normalize_code(v.get("code"))
-                    if code:
-                        price_map[code] = v
-
-    rt_path = Path(RANKING_FILE).parent / "realtime_prices.json"
-    rt_data = load_json_file(rt_path)
-    rt_updated_at = rt_data.get("updated_at") if isinstance(rt_data, dict) else None
-
-    grouped = {}
-    for row in ranking_rows:
-        if not isinstance(row, dict):
-            continue
-        investor = str(row.get("investor") or "").strip()
-        if investor not in INVESTORS:
-            continue
-
-        code = normalize_code(row.get("code"))
-        market = str(row.get("market") or "").strip().upper()
-        if not code or market not in MARKETS:
-            continue
-
-        key = f"{market}_{code}"
-        if key not in grouped:
-            p_info = price_map.get(code, {})
-            hist = normalize_history(
-                row.get("price_history") if row.get("price_history") else p_info.get("price_history")
-            )
-            latest_p = p_info.get("latest") if isinstance(p_info.get("latest"), dict) else {}
-
-            base_close = (
-                to_number(row.get("close"))
-                or to_number(latest_p.get("close"))
-                or (hist[-1]["close"] if hist else 0.0)
-                or 0.0
-            )
-            base_change = to_number(row.get("change"))
-            base_rate = to_number(row.get("change_rate"))
-
-            if base_change is None and len(hist) >= 2:
-                base_change = hist[-1]["close"] - hist[-2]["close"]
-            if base_rate is None and len(hist) >= 2 and hist[-2]["close"] > 0:
-                base_rate = (hist[-1]["close"] - hist[-2]["close"]) / hist[-2]["close"] * 100
-
-            grouped[key] = {
+        recent5 = grp.head(5)
+        records.append(
+            {
                 "code": code,
-                "name": str(row.get("name") or p_info.get("name") or code).strip(),
-                "market": market,
-                "close": base_close,
-                "change": base_change,
-                "change_rate": base_rate,
-                "rank": to_number(row.get("rank")) or 999999,
-                "price_history": hist,
-                "series_by_investor": {inv: [] for inv in INVESTORS},
-            }
-
-        item = grouped[key]
-        r_rank = to_number(row.get("rank"))
-        if r_rank is not None and r_rank > 0:
-            item["rank"] = min(item["rank"], r_rank)
-
-        if not item["price_history"]:
-            p_info = price_map.get(code, {})
-            item["price_history"] = normalize_history(
-                row.get("price_history") if row.get("price_history") else p_info.get("price_history")
-            )
-
-        item["series_by_investor"][investor].append(row)
-
-    stocks_list = []
-    for item in grouped.values():
-        latest_rows = {}
-        streaks = {}
-        dates = []
-
-        for inv in INVESTORS:
-            inv_rows = sorted(
-                item["series_by_investor"][inv],
-                key=lambda r: str(r.get("date") or ""),
-            )
-            streaks[inv] = calc_streak_from_rows(inv_rows)
-            if inv_rows:
-                latest_rows[inv] = inv_rows[-1]
-                d_str = str(inv_rows[-1].get("date") or "")[:10]
-                if d_str:
-                    dates.append(d_str)
-
-        stocks_list.append(
-            {
-                "code": item["code"],
-                "name": item["name"],
-                "market": item["market"],
-                "close": item["close"],
-                "change": item["change"],
-                "change_rate": item["change_rate"],
-                "rank": int(item["rank"]),
-                "price_history": item["price_history"],
-                "svg_html": build_mini_svg(item["price_history"]),
-                "latest_rows": latest_rows,
-                "streaks": streaks,
-                "last_date": max(dates) if dates else "-",
+                "name": str(first.get("name", code)),
+                "market": str(first.get("market", "기타")),
+                "close": int(first.get("close", 0)),
+                "foreign_streak": f_streak,
+                "inst_streak": i_streak,
+                "indiv_streak": p_streak,
+                "foreign_5d": float(recent5["foreign"].sum()),
+                "inst_5d": float(recent5["inst"].sum()),
+                "indiv_5d": float(recent5["indiv"].sum()),
             }
         )
 
-    return stocks_list, ranking_updated_at, (rt_updated_at or price_updated_at)
+    return pd.DataFrame(records)
 
 
-def is_three_day_net_buying(stock, inv):
-    row = stock["latest_rows"].get(inv)
-    if not row:
-        return False
-    qty = to_number(row.get("net_quantity"))
-    amt = to_number(row.get("net_amount"))
-    val = qty if qty is not None else amt
-    return (val is not None and val > 0) and stock["streaks"].get(inv, 0) >= 3
+# ---------------------------------------------------------
+# 2. 네이버 증권 1개월 종가 추이 & 온디맨드 현재가 조회
+# ---------------------------------------------------------
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_1m_chart_series(code: str) -> list:
+    try:
+        end = datetime.now()
+        start = end - timedelta(days=48)
+        url = (
+            f"https://api.finance.naver.com/siseJson.naver?symbol={code}"
+            f"&requestType=1&startTime={start.strftime('%Y%m%d')}&endTime={end.strftime('%Y%m%d')}&timeframe=day"
+        )
+        res = requests.get(url, headers=HEADERS, timeout=6)
+        res.raise_for_status()
+        cleaned = re.sub(r",\s*\]", "]", res.text.replace("'", '"'))
+        arr = json.loads(cleaned)
+        closes = [float(row[4]) for row in arr[1:] if isinstance(row, list) and len(row) >= 5 and float(row[4]) > 0]
+        return closes[-30:]
+    except Exception:
+        return []
 
 
-# ==========================================
-# 데이터 로딩 & 세션 상태 초기화
-# ==========================================
+def fetch_naver_live_price(code: str) -> dict:
+    try:
+        url = f"https://m.stock.naver.com/api/stock/{code}/basic"
+        res = requests.get(url, headers=HEADERS, timeout=5)
+        res.raise_for_status()
+        data = res.json()
+        raw_price = str(data.get("closePrice", "0")).replace(",", "")
+        raw_ratio = str(data.get("fluctuationsRatio", "0")).replace(",", "")
+        dir_code = (data.get("compareToPreviousPrice") or {}).get("code", "")
+        price = int(float(raw_price)) if raw_price else None
+        ratio = float(raw_ratio) if raw_ratio else 0.0
+        if dir_code in ("4", "5") and ratio > 0:
+            ratio = -ratio
+        return {"code": code, "live_price": price, "live_pct": ratio}
+    except Exception:
+        return {"code": code, "live_price": None, "live_pct": None}
 
-r_path = Path(RANKING_FILE)
-p_path = Path(PRICE_HISTORY_FILE)
-rt_path = r_path.parent / "realtime_prices.json"
 
-r_mtime = r_path.stat().st_mtime_ns if r_path.exists() else 0
-p_mtime = p_path.stat().st_mtime_ns if p_path.exists() else 0
-rt_mtime = rt_path.stat().st_mtime_ns if rt_path.exists() else 0
+def hydrate_charts_parallel(codes: list[str]) -> dict:
+    results = {}
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        futures = {pool.submit(fetch_1m_chart_series, c): c for c in codes}
+        for fut, c in futures.items():
+            results[c] = fut.result()
+    return results
 
-stocks, ranking_updated_at, price_updated_at = load_prepared_stocks(r_mtime, p_mtime, rt_mtime)
 
-if "selected_investors" not in st.session_state:
-    st.session_state.selected_investors = list(INVESTORS)
-if "match_count" not in st.session_state:
-    st.session_state.match_count = 0
-if "sort_key" not in st.session_state:
-    st.session_state.sort_key = "net_amount"
-if "sort_desc" not in st.session_state:
-    st.session_state.sort_desc = True
-if "manual_quotes" not in st.session_state:
-    st.session_state.manual_quotes = {}
-if "rt_notice" not in st.session_state:
-    st.session_state.rt_notice = ""
+def hydrate_prices_parallel(codes: list[str]) -> dict:
+    results = {}
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        futures = {pool.submit(fetch_naver_live_price, c): c for c in codes}
+        for fut, c in futures.items():
+            results[c] = fut.result()
+    return results
 
-market_open = is_krx_market_open()
-rt_status_text = (
-    "정규장 · 기존 종가 옆 현재가 조회 지원"
-    if market_open
-    else "정규장 종가 기준"
-)
 
-st.markdown(
-    f"""
-<div class="hts-top-header">
-    <div>
-        <div class="hts-top-title">📈 투자자별 순매수 랭킹</div>
-        <div class="hts-top-sub">3일 연속 순매수 기준 · 매수자 자유 선택 및 중복 구분 · {html.escape(rt_status_text)}</div>
-    </div>
-    <div class="hts-top-meta">
-        수급 <b>{html.escape(fmt_kst(ranking_updated_at))}</b> &nbsp;|&nbsp;
-        주가 <b>{html.escape(fmt_kst(price_updated_at))}</b>
-    </div>
-</div>
-""",
-    unsafe_allow_html=True,
-)
+# ---------------------------------------------------------
+# 3. UI 레이아웃 및 필터링
+# ---------------------------------------------------------
+st.title("📈 투자자별 연속 순매수 상위 스크리너")
+st.caption("일일 배치 수집·검증 데이터 기반 전종목 수급 탐색 · 1개월 종가 추이 미니 차트 · 온디맨드 현재가 조회")
 
-if stocks is None:
-    st.error(f"수급 데이터 파일을 찾을 수 없습니다: {RANKING_FILE}")
+data_files = find_latest_data_files()
+if not data_files:
+    st.warning("수집된 데이터 파일(CSV / Parquet / JSON)을 찾지 못했습니다. `collector.py`를 먼저 실행하거나 `data/` 폴더 경로를 확인해 주세요.")
     st.stop()
 
-if not stocks:
-    st.warning("수집된 투자자 수급 데이터가 없습니다. 먼저 수집 작업을 실행해 주세요.")
-    st.stop()
-
-
-def _select_all_investors():
-    st.session_state.selected_investors = list(INVESTORS)
-    st.session_state.match_count = 0
-
-
-def _toggle_investor(inv_name: str):
-    cur = list(st.session_state.selected_investors)
-    if inv_name in cur:
-        cur.remove(inv_name)
-    else:
-        cur.append(inv_name)
-    st.session_state.selected_investors = [i for i in INVESTORS if i in cur]
-    st.session_state.match_count = 0
-
-
-# ==========================================
-# 검색 · 현재가 조회 · 새로고침
-# ==========================================
-
-s_col1, s_col2, s_col3 = st.columns([3.0, 1.2, 1.0])
-with s_col1:
-    search_query = st.text_input(
-        "종목 검색",
-        placeholder="종목명 또는 종목코드 검색",
-        label_visibility="collapsed",
-    ).strip().lower()
-with s_col2:
-    fetch_clicked = st.button(
-        "📡 현재가 조회",
-        use_container_width=True,
-        disabled=not market_open,
-        help="정규장(09:00~15:30 KST)에 현재 목록 상위 10종목 현재가 조회" if market_open else "정규장 시간에만 현재가 조회 가능",
+with st.sidebar:
+    st.header("데이터 및 조회 설정")
+    selected_file = st.selectbox("데이터 파일 선택", data_files, index=0)
+    max_display = st.slider("표시 및 차트 로딩 최대 종목 수", min_value=20, max_value=200, value=60, step=20)
+    st.divider()
+    st.markdown("**역할 분리 안내**")
+    st.info(
+        "• **Streamlit**: 전종목(3,300+) 연속 순매수 정밀 발굴\n"
+        "• **GitHub Pages (`stockList`)**: 시총 상위 200 빠른 웹 조회"
     )
-with s_col3:
-    if st.button("↻ 새로고침", use_container_width=True):
-        st.cache_data.clear()
-        st.session_state.manual_quotes = {}
-        st.session_state.rt_notice = ""
-        st.rerun()
 
-# ==========================================
-# 매수자 선택 (맨 앞 '전체' 박스 + 외국인 · 기관 · 개인)
-# ==========================================
+raw_df = load_flow_dataset(selected_file)
+summary_df = build_summary_table(raw_df)
 
-st.markdown('<div class="section-label">매수자 선택 (전체 또는 1·2·3개 자유 선택)</div>', unsafe_allow_html=True)
-inv_cols = st.columns(1 + len(INVESTORS))
-is_all_sel = set(st.session_state.selected_investors) == set(INVESTORS)
-with inv_cols[0]:
-    if st.button(
-        "전체",
-        key="inv_btn_all",
-        type="primary" if is_all_sel else "secondary",
-        use_container_width=True,
-    ):
-        _select_all_investors()
-        st.rerun()
-
-for idx, inv in enumerate(INVESTORS, start=1):
-    is_sel = inv in st.session_state.selected_investors
-    with inv_cols[idx]:
-        if st.button(
-            inv,
-            key=f"inv_btn_{inv}",
-            type="primary" if is_sel else "secondary",
-            use_container_width=True,
-        ):
-            _toggle_investor(inv)
-            st.rerun()
-
-st.markdown('<div class="section-label">시장 선택</div>', unsafe_allow_html=True)
-market_choice = st.radio(
-    "시장",
-    ["전체"] + list(MARKETS),
-    horizontal=True,
-    label_visibility="collapsed",
-)
-
-selected_investors = st.session_state.selected_investors
-if not selected_investors:
-    st.info("매수자를 1개 이상 선택하세요.")
+if summary_df.empty:
+    st.error("데이터에서 종목 코드(`code`) 컬럼을 인식하지 못했습니다. 데이터 형식을 확인해 주세요.")
     st.stop()
 
-# ==========================================
-# 3일 연속 순매수 필터링 및 한 줄 요약 박스
-# ==========================================
+# 상단 필터 컨트롤
+col1, col2, col3, col4 = st.columns([2.2, 1.3, 1.3, 1.5])
+with col1:
+    investor_mode = st.selectbox(
+        "투자자 순매수 조건",
+        [
+            "연속 순매수 전체 (외국인·기관·개인 중 하나 이상)",
+            "외국인 연속 순매수",
+            "기관 연속 순매수",
+            "외국인·기관 쌍끌이 연속 순매수",
+            "개인 연속 순매수",
+            "전종목 전체 보기",
+        ],
+    )
+with col2:
+    market_filter = st.selectbox("시장 구분", ["전체", "KOSPI", "KOSDAQ"])
+with col3:
+    min_streak = st.selectbox("최소 연속일수", [3, 5, 7, 9], index=1, format_func=lambda x: f"{x}일 이상")
+with col4:
+    search_q = st.text_input("종목명 / 코드 검색", placeholder="예: 삼성전자, 005930")
 
-base_filtered = [
-    s
-    for s in stocks
-    if (market_choice == "전체" or s["market"] == market_choice)
-    and (not search_query or search_query in s["name"].lower() or search_query in s["code"].lower())
-]
+filtered = summary_df.copy()
 
-three_day_qualified = []
-for s in base_filtered:
-    q_inv = [inv for inv in selected_investors if is_three_day_net_buying(s, inv)]
-    if q_inv:
-        three_day_qualified.append(
-            {
-                "stock": s,
-                "qualified": q_inv,
-                "qual_count": len(q_inv),
-                "all_selected_ok": len(q_inv) == len(selected_investors),
-            }
-        )
+if market_filter != "전체":
+    filtered = filtered[filtered["market"].str.upper().str.contains(market_filter, na=False)]
 
-double_total = sum(1 for item in three_day_qualified if item["qual_count"] >= 2)
-triple_total = sum(1 for item in three_day_qualified if item["qual_count"] == 3)
+if search_q.strip():
+    q = search_q.strip().lower()
+    filtered = filtered[
+        filtered["name"].str.lower().str.contains(q, na=False)
+        | filtered["code"].str.contains(q, na=False)
+    ]
 
-lbl0 = "전체"
-primary_total = len(three_day_qualified)
+if investor_mode.startswith("연속 순매수 전체"):
+    filtered = filtered[
+        (filtered["foreign_streak"] >= min_streak)
+        | (filtered["inst_streak"] >= min_streak)
+        | (filtered["indiv_streak"] >= min_streak)
+    ]
+elif investor_mode == "외국인 연속 순매수":
+    filtered = filtered[filtered["foreign_streak"] >= min_streak]
+elif investor_mode == "기관 연속 순매수":
+    filtered = filtered[filtered["inst_streak"] >= min_streak]
+elif investor_mode == "외국인·기관 쌍끌이 연속 순매수":
+    filtered = filtered[(filtered["foreign_streak"] >= min_streak) & (filtered["inst_streak"] >= min_streak)]
+elif investor_mode == "개인 연속 순매수":
+    filtered = filtered[filtered["indiv_streak"] >= min_streak]
 
-st.markdown('<div class="section-label">3일 연속 순매수</div>', unsafe_allow_html=True)
-c1, c2, c3 = st.columns(3)
-with c1:
-    if st.button(
-        f"{lbl0} {primary_total:,}",
-        key="btn_card_0",
-        type="primary" if st.session_state.match_count == 0 else "secondary",
-        use_container_width=True,
-    ):
-        st.session_state.match_count = 0
-        st.rerun()
-with c2:
-    if st.button(
-        f"2개 이상 {double_total:,}",
-        key="btn_card_2",
-        type="primary" if st.session_state.match_count == 2 else "secondary",
-        use_container_width=True,
-    ):
-        st.session_state.match_count = 2
-        st.rerun()
-with c3:
-    if st.button(
-        f"3개 모두 {triple_total:,}",
-        key="btn_card_3",
-        type="primary" if st.session_state.match_count == 3 else "secondary",
-        use_container_width=True,
-    ):
-        st.session_state.match_count = 3
-        st.rerun()
+filtered = filtered.sort_values(
+    by=["foreign_streak", "inst_streak", "foreign_5d", "inst_5d"],
+    ascending=[False, False, False, False],
+).reset_index(drop=True)
 
-active_rows = []
-for item in three_day_qualified:
-    if st.session_state.match_count == 2:
-        matched_ok = item["qual_count"] >= 2
-    elif st.session_state.match_count == 3:
-        matched_ok = item["qual_count"] == 3
-    else:
-        matched_ok = True
+# 요약 지표 및 온디맨드 현재가 조회 버튼
+m1, m2, m3, m4 = st.columns([1, 1, 1, 1.4])
+m1.metric("전체 종목 수", f"{len(summary_df):,}개")
+m2.metric("조건 부합 종목", f"{len(filtered):,}개")
+m3.metric("기준 연속일수", f"{min_streak}일 이상")
 
-    if not matched_ok:
-        continue
+if "live_prices" not in st.session_state:
+    st.session_state.live_prices = {}
 
-    s = item["stock"]
-    q_inv = item["qualified"]
-    total_qty = 0.0
-    total_amt = 0.0
-    max_streak = 0
-    existing_close = float(s["close"]) if s["close"] > 0 else 0.0
+with m4:
+    st.write("")
+    fetch_price_clicked = st.button("🔄 필터 종목 현재가 조회 (네이버 증권)", use_container_width=True)
 
-    for inv in q_inv:
-        row = s["latest_rows"].get(inv, {})
-        qty_v = to_number(row.get("net_quantity")) or 0.0
-        amt_v = to_number(row.get("net_amount"))
-        if (amt_v is None or amt_v == 0.0) and qty_v != 0.0 and existing_close > 0:
-            amt_v = round(qty_v * existing_close, 0)
-        total_qty += qty_v
-        total_amt += amt_v or 0.0
-        st_val = s["streaks"].get(inv, 0)
-        if st_val > max_streak:
-            max_streak = st_val
+view_df = filtered.head(max_display).copy()
 
-    active_rows.append(
+if view_df.empty:
+    st.info("현재 필터 조건에 해당하는 종목이 없습니다. 최소 연속일수를 3일 이상으로 낮추거나 조건을 변경해 보세요.")
+    st.stop()
+
+target_codes = view_df["code"].tolist()
+
+if fetch_price_clicked:
+    with st.spinner("네이버 증권 정규장/현재가 조회 중..."):
+        st.session_state.live_prices.update(hydrate_prices_parallel(target_codes))
+
+with st.spinner("1개월 종가 추이 미니 차트 불러오는 중..."):
+    charts_map = hydrate_charts_parallel(target_codes)
+
+# 표시용 데이터프레임 조립 (종목명과 현재가 사이에 1개월 추이 배치)
+display_rows = []
+for idx, row in view_df.iterrows():
+    code = row["code"]
+    pts = charts_map.get(code, [])
+    pct_1m = ((pts[-1] - pts[0]) / pts[0] * 100) if len(pts) >= 2 and pts[0] > 0 else None
+    live_info = st.session_state.live_prices.get(code, {})
+
+    display_rows.append(
         {
-            "code": s["code"],
-            "name": s["name"],
-            "market": s["market"],
-            "existing_close": existing_close,
-            "rt_price": None,
-            "rt_change": None,
-            "rt_rate": None,
-            "rt_time": "",
-            "change": float(s["change"]) if s["change"] is not None else 0.0,
-            "change_rate": float(s["change_rate"]) if s["change_rate"] is not None else 0.0,
-            "matched": q_inv,
-            "matched_count": len(q_inv),
-            "net_quantity": float(total_qty),
-            "net_amount": float(total_amt),
-            "max_streak": int(max_streak),
-            "display_rank": int(s["rank"]),
-            "last_date": s["last_date"],
-            "svg_html": s["svg_html"],
-            "streaks": s["streaks"],
+            "순위": idx + 1,
+            "시장": row["market"],
+            "종목코드": code,
+            "종목명": row["name"],
+            "1개월 추이": pts,
+            "1M 수익률(%)": round(pct_1m, 2) if pct_1m is not None else None,
+            "기준 종가": int(row["close"]),
+            "현재가(조회)": live_info.get("live_price"),
+            "등락률(%)": live_info.get("live_pct"),
+            "외국인 연속(일)": int(row["foreign_streak"]),
+            "기관 연속(일)": int(row["inst_streak"]),
+            "개인 연속(일)": int(row["indiv_streak"]),
+            "외국인 5일누적": int(row.get("foreign_5d", 0)),
+            "기관 5일누적": int(row.get("inst_5d", 0)),
         }
     )
 
-# ==========================================
-# 정렬 바
-# ==========================================
+display_df = pd.DataFrame(display_rows)
 
-sort_options = {
-    "net_amount": "순매수 금액순",
-    "net_quantity": "순매수 수량순",
-    "max_streak": "연속 순매수일순",
-    "change_rate": "등락률순",
-    "existing_close": "기존 종가순",
-    "rt_price": "현재가순",
-    "name": "종목명순",
-    "matched_count": "매수자 수순",
-    "last_date": "거래일순",
-}
-sc1, sc2 = st.columns([3.0, 1.0])
-with sc1:
-    chosen_sort = st.selectbox(
-        "정렬 기준",
-        list(sort_options.keys()),
-        index=list(sort_options.keys()).index(st.session_state.sort_key),
-        format_func=lambda k: sort_options[k],
-        label_visibility="collapsed",
-    )
-    st.session_state.sort_key = chosen_sort
-with sc2:
-    if st.button("↓ 내림차순" if st.session_state.sort_desc else "↑ 오름차순", use_container_width=True):
-        st.session_state.sort_desc = not st.session_state.sort_desc
-        st.rerun()
-
-active_rows.sort(
-    key=lambda r: (
-        str(r.get(st.session_state.sort_key) or "")
-        if st.session_state.sort_key in {"name", "market", "last_date"}
-        else float(to_number(r.get(st.session_state.sort_key)) or 0.0)
-    ),
-    reverse=st.session_state.sort_desc,
+st.dataframe(
+    display_df,
+    use_container_width=True,
+    hide_index=True,
+    height=640,
+    column_config={
+        "순위": st.column_config.NumberColumn("순위", width="small"),
+        "시장": st.column_config.TextColumn("시장", width="small"),
+        "종목코드": st.column_config.TextColumn("코드", width="small"),
+        "종목명": st.column_config.TextColumn("종목명", width="medium"),
+        "1개월 추이": st.column_config.LineChartColumn(
+            "1개월 추이 (30거래일)",
+            width="medium",
+            help="최근 약 30거래일 일별 종가 추이",
+        ),
+        "1M 수익률(%)": st.column_config.NumberColumn("1M 수익률", format="%.2f%%"),
+        "기준 종가": st.column_config.NumberColumn("기준 종가", format="%d원"),
+        "현재가(조회)": st.column_config.NumberColumn("현재가", format="%d원"),
+        "등락률(%)": st.column_config.NumberColumn("전일대비", format="%.2f%%"),
+        "외국인 연속(일)": st.column_config.NumberColumn("외국인 연속", format="%d일"),
+        "기관 연속(일)": st.column_config.NumberColumn("기관 연속", format="%d일"),
+        "개인 연속(일)": st.column_config.NumberColumn("개인 연속", format="%d일"),
+        "외국인 5일누적": st.column_config.NumberColumn("외국인 5일누적", format="%d"),
+        "기관 5일누적": st.column_config.NumberColumn("기관 5일누적", format="%d"),
+    },
 )
-
-# ==========================================
-# '현재가 조회' 클릭 시 상위 10종목 현재가 조회 (기존 종가는 유지)
-# ==========================================
-
-if fetch_clicked and market_open and active_rows:
-    target_codes = []
-    for r in active_rows:
-        c = r["code"]
-        if c not in target_codes:
-            target_codes.append(c)
-            if len(target_codes) >= 10:
-                break
-
-    with st.spinner(f"상위 {len(target_codes)}종목 현재가 조회 중..."):
-        fetched = fetch_quotes_batch(target_codes, delay_sec=0.05)
-
-    if fetched:
-        updated_map = dict(st.session_state.manual_quotes)
-        updated_map.update(fetched)
-        st.session_state.manual_quotes = updated_map
-        sample_ts = next(iter(fetched.values())).get("updated_at", "")
-        st.session_state.rt_notice = f"현재가 {len(fetched)}/{len(target_codes)}종목 조회 완료 ({sample_ts})"
-    else:
-        st.session_state.rt_notice = "현재가 응답을 가져오지 못했습니다. 잠시 후 다시 시도해 주세요."
-
-for r in active_rows:
-    q = st.session_state.manual_quotes.get(r["code"])
-    rt_val = to_number(q.get("price")) if isinstance(q, dict) else None
-    if rt_val is not None and rt_val > 0:
-        r["rt_price"] = float(rt_val)
-        r["rt_change"] = float(to_number(q.get("change")) or 0.0)
-        r["rt_rate"] = float(to_number(q.get("change_rate")) or 0.0)
-        r["rt_time"] = str(q.get("updated_at") or "")
-
-if st.session_state.rt_notice:
-    st.caption(st.session_state.rt_notice)
-
-visible_rows = active_rows
-
-st.caption(f"3일 연속 순매수 일치 종목: **{len(active_rows):,}개** 전체 표시 (펼친 큰 화면: 표 · 접은 작은 화면: 카드 자동 전환)")
-
-# ==========================================
-# 화면 폭 자동 전환 (펼친 큰 화면: 데스크탑 표 / 접은 작은 화면: 모바일 카드)
-# ==========================================
-
-if not visible_rows:
-    st.info("3일 연속 순매수 조건에 맞는 종목이 없습니다.")
-else:
-    table_rows_html = []
-    mobile_cards_html = []
-
-    for idx, r in enumerate(visible_rows, start=1):
-        code_esc = html.escape(r["code"])
-        name_esc = html.escape(r["name"])
-        market_esc = html.escape(r["market"])
-        date_esc = html.escape(r["last_date"])
-        naver_url = f"https://m.stock.naver.com/domestic/stock/{quote(r['code'])}/total?domesticStockExchange=KRX"
-
-        # 기존 종가 기준 등락 표시
-        chg = r["change"]
-        chg_cls = "rise" if chg > 0 else ("fall" if chg < 0 else "flat")
-        chg_text = html.escape(f"{fmt_signed_won(chg)} ({fmt_rate(r['change_rate'])})")
-        rate_text = html.escape(fmt_rate(r["change_rate"]))
-        existing_price_text = html.escape(fmt_price_won(r["existing_close"]))
-
-        # 조회된 현재가 열 표시
-        if r["rt_price"] is not None and r["rt_price"] > 0:
-            rt_chg = r["rt_change"] or 0.0
-            rt_rate = r["rt_rate"] or 0.0
-            rt_cls = "rise" if rt_rate > 0 else ("fall" if rt_rate < 0 else "flat")
-            rt_price_text = html.escape(fmt_price_won(r["rt_price"]))
-            rt_sub_text = html.escape(f"{fmt_signed_won(rt_chg)} ({fmt_rate(rt_rate)})")
-            rt_badge_text = html.escape(f"조회 {r['rt_time']}".strip())
-            rt_sort_val = r["rt_price"]
-        else:
-            rt_cls = "flat"
-            rt_price_text = "-"
-            rt_sub_text = "미조회"
-            rt_badge_text = ""
-            rt_sort_val = 0.0
-
-        qty_text = html.escape(fmt_compact_qty(r["net_quantity"]))
-        amt_text = html.escape(fmt_compact_money(r["net_amount"]))
-        exact_qty_title = html.escape(f"{round(r['net_quantity']):,}주")
-        exact_amt_title = html.escape(f"{round(r['net_amount']):,}원")
-        qty_cls = "positive" if r["net_quantity"] > 0 else ("fall" if r["net_quantity"] < 0 else "flat")
-        amt_cls = "positive" if r["net_amount"] > 0 else ("fall" if r["net_amount"] < 0 else "flat")
-
-        badge_items = []
-        for inv in r["matched"]:
-            st_cnt = r["streaks"].get(inv, 0)
-            badge_items.append(f'<span class="badge">{html.escape(f"{inv} {st_cnt}일")}</span>')
-        badges_html = "".join(badge_items) if badge_items else "-"
-
-        rt_badge_html = f'<span class="price-source live">{rt_badge_text}</span>' if rt_badge_text else ""
-
-        table_rows_html.append(
-            f"""
-            <tr
-                data-code="{code_esc}"
-                data-rank="{idx}"
-                data-name="{name_esc}"
-                data-market="{market_esc}"
-                data-existing_close="{r['existing_close']}"
-                data-rt_price="{rt_sort_val}"
-                data-rate="{r['change_rate']}"
-                data-matched="{r['matched_count']}"
-                data-qty="{r['net_quantity']}"
-                data-amount="{r['net_amount']}"
-                data-date="{date_esc}"
-            >
-                <td class="rank-cell">{idx}</td>
-                <td>
-                    <a href="{naver_url}" target="_blank" rel="noopener noreferrer" class="stock-link">{name_esc}</a>
-                    <span class="stock-code">{code_esc}</span>
-                </td>
-                <td><span class="badge market-badge">{market_esc}</span></td>
-                <td>{r['svg_html']}</td>
-                <td>
-                    <span class="price">{existing_price_text}</span>
-                    <span class="price-change {chg_cls}">{chg_text}</span>
-                    <span class="price-source">기존 종가</span>
-                </td>
-                <td>
-                    <span class="price {rt_cls}">{rt_price_text}</span>
-                    <span class="price-change {rt_cls}">{rt_sub_text}</span>
-                    {rt_badge_html}
-                </td>
-                <td class="{chg_cls}" style="font-weight:700;">{rate_text}</td>
-                <td style="text-align:left;white-space:normal;">{badges_html}</td>
-                <td class="{qty_cls}" title="{exact_qty_title}">{qty_text}</td>
-                <td class="{amt_cls}" title="{exact_amt_title}">{amt_text}</td>
-                <td>{date_esc}</td>
-            </tr>
-            """
-        )
-
-        mobile_cards_html.append(
-            f"""
-            <article class="stock-card" data-code="{code_esc}">
-                <div class="stock-card-top">
-                    <div>
-                        <div class="stock-card-name">{idx}. {name_esc}</div>
-                        <div class="stock-card-code">{code_esc} · {market_esc}</div>
-                    </div>
-                    <span class="badge">{rt_badge_text or '기존 종가'}</span>
-                </div>
-                <div class="stock-card-price-row">
-                    <div>
-                        <small>기존 종가</small>
-                        <div class="stock-card-price">{existing_price_text}</div>
-                        <div class="stock-card-change {chg_cls}">{chg_text}</div>
-                    </div>
-                    <div>
-                        <small>현재가</small>
-                        <div class="stock-card-price {rt_cls}">{rt_price_text}</div>
-                        <div class="stock-card-change {rt_cls}">{rt_sub_text}</div>
-                    </div>
-                </div>
-                <div class="stock-card-chart">{r['svg_html']}</div>
-                <div class="stock-card-info">
-                    <div class="info-item"><small>3일연속 매수자</small><strong>{badges_html}</strong></div>
-                    <div class="info-item"><small>순매수 수량</small><strong class="{qty_cls}" title="{exact_qty_title}">{qty_text}</strong></div>
-                    <div class="info-item"><small>순매수 금액</small><strong class="{amt_cls}" title="{exact_amt_title}">{amt_text}</strong></div>
-                    <div class="info-item"><small>최근 거래일</small><strong>{date_esc}</strong></div>
-                </div>
-                <div class="stock-card-bottom">
-                    <span>거래일 {date_esc}</span>
-                    <a href="{naver_url}" target="_blank" rel="noopener noreferrer">네이버 증권 보기 →</a>
-                </div>
-            </article>
-            """
-        )
-
-    hts_html = f"""
-<!DOCTYPE html>
-<html lang="ko">
-<head>
-<meta charset="UTF-8">
-<style>
-:root {{ color-scheme: light; }}
-* {{ box-sizing: border-box; }}
-body {{
-    margin: 0;
-    background: #f3f6fa;
-    color: #202b3c;
-    font-family: Arial, "Noto Sans KR", sans-serif;
-    font-size: 13px;
-}}
-.table-wrap {{
-    display: block;
-    background: #ffffff;
-    border: 1px solid #e5eaf0;
-    border-radius: 10px;
-    overflow: auto;
-    max-height: 760px;
-}}
-.mobile-stocks {{
-    display: none;
-}}
-
-table {{
-    width: 100%;
-    min-width: 1160px;
-    border-collapse: separate;
-    border-spacing: 0;
-    font-size: 12px;
-}}
-thead th {{
-    position: sticky;
-    top: 0;
-    z-index: 3;
-    padding: 13px 10px;
-    background: #f5f7fa;
-    color: #5d697c;
-    text-align: right;
-    white-space: nowrap;
-    border-bottom: 1px solid #dfe5ed;
-    font-weight: 700;
-    cursor: pointer;
-    user-select: none;
-}}
-thead th:first-child, tbody td:first-child,
-thead th:nth-child(2), tbody td:nth-child(2),
-thead th:nth-child(3), tbody td:nth-child(3),
-thead th:nth-child(4), tbody td:nth-child(4) {{
-    text-align: center;
-}}
-thead th:nth-child(8) {{ text-align: left; }}
-thead th:hover, thead th.sort-active {{
-    background: #eaf1fc;
-    color: #1769e0;
-}}
-.sort-arrow {{
-    display: inline-block;
-    margin-left: 3px;
-    font-size: 11px;
-}}
-tbody td {{
-    padding: 11px 10px;
-    border-bottom: 1px solid #edf0f4;
-    text-align: right;
-    white-space: nowrap;
-    background: #ffffff;
-    font-variant-numeric: tabular-nums;
-}}
-tbody tr:hover td {{ background: #f5f9ff; }}
-.rank-cell {{
-    color: #7a8798;
-    font-weight: 700;
-}}
-.stock-link {{
-    text-decoration: none;
-    color: #202b3c;
-    font-weight: 700;
-    font-size: 13px;
-}}
-.stock-link:hover {{
-    color: #1769e0;
-    text-decoration: underline;
-}}
-.stock-code {{
-    display: block;
-    color: #98a2b3;
-    font-size: 10px;
-    margin-top: 3px;
-}}
-.price {{
-    font-size: 13px;
-    font-weight: 800;
-}}
-.price-change {{
-    display: block;
-    margin-top: 3px;
-    font-size: 10px;
-}}
-.price-source {{
-    display: block;
-    font-size: 9px;
-    color: #98a2b3;
-    margin-top: 2px;
-}}
-.price-source.live {{
-    color: #1769e0;
-    font-weight: 700;
-}}
-.rise {{ color: #e53935; }}
-.fall {{ color: #2563eb; }}
-.flat {{ color: #8490a2; }}
-.positive {{ color: #e53935; font-weight: 700; }}
-.badge {{
-    display: inline-block;
-    padding: 4px 8px;
-    margin: 2px;
-    border-radius: 5px;
-    background: #edf4ff;
-    color: #1769e0;
-    font-size: 10px;
-    font-weight: 700;
-}}
-.market-badge {{
-    background: #f0f2f5;
-    color: #657084;
-}}
-.mini-chart {{
-    width: 112px;
-    height: 36px;
-    display: block;
-    margin: auto;
-}}
-.chart-empty {{
-    color: #b0b8c4;
-    font-size: 10px;
-    text-align: center;
-}}
-.chart-date {{
-    display: block;
-    font-size: 9px;
-    color: #a0a9b6;
-    margin-top: 2px;
-    text-align: center;
-}}
-.stock-card {{
-    background: #ffffff;
-    border: 1px solid #e5eaf0;
-    border-radius: 10px;
-    padding: 14px;
-    margin-bottom: 9px;
-}}
-.stock-card-top {{
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-}}
-.stock-card-name {{
-    font-size: 15px;
-    font-weight: 800;
-}}
-.stock-card-code {{
-    font-size: 10px;
-    color: #8490a2;
-    margin-top: 3px;
-}}
-.stock-card-price-row {{
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    margin-top: 10px;
-}}
-.stock-card-price-row small {{
-    display: block;
-    color: #8490a2;
-    font-size: 10px;
-}}
-.stock-card-price {{
-    font-size: 18px;
-    font-weight: 800;
-    margin-top: 2px;
-}}
-.stock-card-change {{
-    font-size: 11px;
-    font-weight: 700;
-    margin-top: 2px;
-}}
-.stock-card-chart {{
-    margin: 11px 0;
-    padding: 8px 0;
-    border-top: 1px solid #e5eaf0;
-    border-bottom: 1px solid #e5eaf0;
-}}
-.stock-card-chart .mini-chart {{
-    width: 100%;
-    height: 44px;
-}}
-.stock-card-info {{
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px 10px;
-}}
-.info-item small {{
-    display: block;
-    color: #8490a2;
-    font-size: 10px;
-    margin-bottom: 4px;
-}}
-.info-item strong {{
-    font-size: 12px;
-}}
-.stock-card-bottom {{
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-top: 1px solid #e5eaf0;
-    margin-top: 11px;
-    padding-top: 9px;
-    color: #8490a2;
-    font-size: 10px;
-}}
-.stock-card-bottom a {{
-    color: #1769e0;
-    font-weight: 700;
-    text-decoration: none;
-}}
-</style>
-</head>
-<body>
-<div class="table-wrap" id="desktopWrap">
-    <table id="htsTable">
-        <thead>
-            <tr>
-                <th data-col="rank" data-type="num">순위 <span class="sort-arrow">↕</span></th>
-                <th data-col="name" data-type="str">종목명 <span class="sort-arrow">↕</span></th>
-                <th data-col="market" data-type="str">시장 <span class="sort-arrow">↕</span></th>
-                <th data-col="none">최근 1개월</th>
-                <th data-col="existing_close" data-type="num">기존 종가 <span class="sort-arrow">↕</span></th>
-                <th data-col="rt_price" data-type="num">현재가 <span class="sort-arrow">↕</span></th>
-                <th data-col="rate" data-type="num">등락률 <span class="sort-arrow">↕</span></th>
-                <th data-col="matched" data-type="num">3일연속 매수자 <span class="sort-arrow">↕</span></th>
-                <th data-col="qty" data-type="num">순매수 수량 <span class="sort-arrow">↕</span></th>
-                <th data-col="amount" data-type="num">순매수 금액 <span class="sort-arrow">↕</span></th>
-                <th data-col="date" data-type="str">거래일 <span class="sort-arrow">↕</span></th>
-            </tr>
-        </thead>
-        <tbody id="htsTbody">
-            {''.join(table_rows_html)}
-        </tbody>
-    </table>
-</div>
-<div class="mobile-stocks" id="mobileWrap">
-    {''.join(mobile_cards_html)}
-</div>
-<script>
-(function() {{
-    const desktopWrap = document.getElementById("desktopWrap");
-    const mobileWrap = document.getElementById("mobileWrap");
-
-    function getViewportWidth() {{
-        try {{
-            if (window.parent && window.parent.innerWidth) {{
-                return window.parent.innerWidth;
-            }}
-        }} catch (e) {{}}
-        return window.innerWidth || document.documentElement.clientWidth || 0;
-    }}
-
-    function applyResponsiveLayout() {{
-        const w = getViewportWidth();
-        const isMobile = w > 0 && w < 600;
-        if (desktopWrap) desktopWrap.style.display = isMobile ? "none" : "block";
-        if (mobileWrap) mobileWrap.style.display = isMobile ? "block" : "none";
-    }}
-
-    applyResponsiveLayout();
-    window.addEventListener("resize", applyResponsiveLayout);
-    try {{
-        if (window.parent) {{
-            window.parent.addEventListener("resize", applyResponsiveLayout);
-        }}
-    }} catch (e) {{}}
-
-    const tbody = document.getElementById("htsTbody");
-    if (tbody) {{
-        const headers = document.querySelectorAll("#htsTable thead th[data-col]");
-        let currentCol = "";
-        let currentDir = -1;
-
-        headers.forEach(th => {{
-            const col = th.dataset.col;
-            if (!col || col === "none") return;
-
-            th.addEventListener("click", () => {{
-                if (currentCol === col) {{
-                    currentDir *= -1;
-                }} else {{
-                    currentCol = col;
-                    currentDir = -1;
-                }}
-
-                const type = th.dataset.type || "num";
-                const rows = Array.from(tbody.querySelectorAll("tr"));
-
-                rows.sort((a, b) => {{
-                    const av = a.dataset[col] ?? "";
-                    const bv = b.dataset[col] ?? "";
-                    if (type === "str") {{
-                        return av.localeCompare(bv, "ko", {{ numeric: true }}) * currentDir;
-                    }}
-                    return (Number(av) - Number(bv)) * currentDir;
-                }});
-
-                rows.forEach((tr, idx) => {{
-                    tr.querySelector(".rank-cell").textContent = String(idx + 1);
-                    tbody.appendChild(tr);
-                }});
-
-                headers.forEach(h => {{
-                    if (h.dataset.col === "none") return;
-                    h.classList.toggle("sort-active", h === th);
-                    const arrow = h.querySelector(".sort-arrow");
-                    if (arrow) {{
-                        arrow.textContent = (h === th) ? (currentDir === -1 ? "▼" : "▲") : "↕";
-                    }}
-                }});
-            }});
-        }});
-    }}
-}})();
-</script>
-</body>
-</html>
-"""
-
-    components.html(hts_html, height=780, scrolling=True)
