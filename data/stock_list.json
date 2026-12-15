@@ -1,8 +1,8 @@
 {
-  "updated_at": "2026-12-12T13:17:01.699588+09:00",
-  "total_count": 3321,
+  "updated_at": "2026-12-15T17:44:11.292705+09:00",
+  "total_count": 3320,
   "markets": {
-    "KOSPI": 1591,
+    "KOSPI": 1590,
     "KOSDAQ": 1730
   },
   "source": "NAVER",
@@ -12766,12 +12766,6 @@
     {
       "code": "016360",
       "name": "삼성증권",
-      "market": "KOSPI",
-      "stock_type": "COMMON"
-    },
-    {
-      "code": "016380",
-      "name": "KG스틸",
       "market": "KOSPI",
       "stock_type": "COMMON"
     },
