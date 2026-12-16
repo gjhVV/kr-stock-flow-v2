@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-16T14:04:40.893421+09:00",
-  "total_count": 3316,
+  "updated_at": "2026-12-17T05:20:30.428102+09:00",
+  "total_count": 3321,
   "markets": {
-    "KOSPI": 1588,
-    "KOSDAQ": 1728
+    "KOSPI": 1591,
+    "KOSDAQ": 1730
   },
   "source": "NAVER",
   "stocks": [
@@ -5354,6 +5354,12 @@
       "stock_type": "COMMON"
     },
     {
+      "code": "137950",
+      "name": "제이씨케미칼",
+      "market": "KOSDAQ",
+      "stock_type": "COMMON"
+    },
+    {
       "code": "138070",
       "name": "신진에스엠",
       "market": "KOSDAQ",
@@ -8422,6 +8428,12 @@
     {
       "code": "347770",
       "name": "핌스",
+      "market": "KOSDAQ",
+      "stock_type": "COMMON"
+    },
+    {
+      "code": "347850",
+      "name": "디앤디파마텍",
       "market": "KOSDAQ",
       "stock_type": "COMMON"
     },
@@ -13532,6 +13544,12 @@
       "stock_type": "COMMON"
     },
     {
+      "code": "047400",
+      "name": "유니온머티리얼",
+      "market": "KOSPI",
+      "stock_type": "COMMON"
+    },
+    {
       "code": "047810",
       "name": "한국항공우주",
       "market": "KOSPI",
@@ -14038,6 +14056,12 @@
     {
       "code": "091170",
       "name": "KODEX 은행",
+      "market": "KOSPI",
+      "stock_type": "COMMON"
+    },
+    {
+      "code": "091180",
+      "name": "KODEX 자동차",
       "market": "KOSPI",
       "stock_type": "COMMON"
     },
@@ -18382,6 +18406,12 @@
     {
       "code": "456200",
       "name": "PLUS 미국달러SOFR금리액티브(합성)",
+      "market": "KOSPI",
+      "stock_type": "COMMON"
+    },
+    {
+      "code": "456250",
+      "name": "KODEX 유럽명품TOP10 STOXX",
       "market": "KOSPI",
       "stock_type": "COMMON"
     },
